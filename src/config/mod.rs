@@ -1,5 +1,6 @@
 use std::net::IpAddr;
 
+#[cfg(feature = "native")]
 use clap::Parser;
 use url::Url;
 
@@ -40,6 +41,7 @@ impl ToolRisk {
     }
 }
 
+#[cfg(feature = "native")]
 #[derive(Debug, Clone, Parser)]
 #[command(
     name = "tailscale-mcp-rust",
@@ -95,11 +97,13 @@ pub struct AppConfig {
 }
 
 impl AppConfig {
+    #[cfg(feature = "native")]
     pub fn from_env_and_args(args: &CliArgs) -> Result<Self, AppError> {
         let env_map: Vec<(String, String)> = std::env::vars().collect();
         Self::from_pairs(&env_map, args)
     }
 
+    #[cfg(feature = "native")]
     pub fn from_pairs(pairs: &[(String, String)], args: &CliArgs) -> Result<Self, AppError> {
         let get = |key: &str| -> Option<String> {
             pairs
@@ -232,6 +236,56 @@ impl AppConfig {
 
     pub fn has_oauth(&self) -> bool {
         self.oauth_client_id.is_some() && self.oauth_client_secret.is_some()
+    }
+
+    /// Construct an `AppConfig` from key/value environment bindings (used by WASM Workers).
+    pub fn from_worker_env(
+        tailnet: Option<String>,
+        api_base_url: Option<String>,
+        api_key: Option<String>,
+        oauth_client_id: Option<String>,
+        oauth_client_secret: Option<String>,
+        allowed_tool_risk: Option<String>,
+    ) -> Result<Self, AppError> {
+        let clean = |v: Option<String>| v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        let tailnet = clean(tailnet).unwrap_or_else(|| "-".to_string());
+        let api_base_url =
+            clean(api_base_url).unwrap_or_else(|| "https://api.tailscale.com".to_string());
+        validate_api_base_url(&api_base_url)?;
+
+        let api_key = clean(api_key);
+        let oauth_client_id = clean(oauth_client_id);
+        let oauth_client_secret = clean(oauth_client_secret);
+
+        let has_oauth_id = oauth_client_id.is_some();
+        let has_oauth_secret = oauth_client_secret.is_some();
+        if has_oauth_id != has_oauth_secret {
+            return Err(AppError::Config(
+                "Set both TAILSCALE_OAUTH_CLIENT_ID and TAILSCALE_OAUTH_CLIENT_SECRET".to_string(),
+            ));
+        }
+
+        let allowed_tool_risk = match clean(allowed_tool_risk) {
+            Some(v) => ToolRisk::parse(&v)?,
+            None => ToolRisk::Read,
+        };
+
+        Ok(Self {
+            transport: TransportMode::Http,
+            http_bind_host: "0.0.0.0".to_string(),
+            http_port: 0,
+            http_bearer_token: None,
+            allowed_hosts: Vec::new(),
+            tailnet,
+            api_base_url: api_base_url.trim_end_matches('/').to_string(),
+            api_key,
+            oauth_client_id,
+            oauth_client_secret,
+            cli_path: "tailscale".to_string(),
+            allowed_tool_risk,
+            log_level: "info".to_string(),
+            proxy: ProxyConfig::default(),
+        })
     }
 }
 

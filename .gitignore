@@ -1,4 +1,7 @@
 /target
+worker/build/
+worker/target/
+worker/Cargo.lock
 .env
 .env.*
 !.env.example

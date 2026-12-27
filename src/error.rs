@@ -1,4 +1,6 @@
+#[cfg(feature = "native")]
 use rmcp::model::{CallToolResult, ContentBlock};
+#[cfg(feature = "native")]
 use serde_json::Value;
 use thiserror::Error;
 
@@ -48,11 +50,13 @@ impl AppError {
     /// Convert an error into a safe MCP tool error result.
     /// Intentionally omits `structuredContent` so MCP clients do not reject error payloads
     /// against tool `outputSchema`.
+    #[cfg(feature = "native")]
     pub fn to_tool_result(&self) -> CallToolResult {
         CallToolResult::error(vec![ContentBlock::text(self.redacted_message())])
     }
 }
 
+#[cfg(feature = "native")]
 pub fn json_tool_result(value: &Value) -> CallToolResult {
     let text = serde_json::to_string_pretty(value).unwrap_or_else(|_| "{}".to_string());
     let mut result = CallToolResult::success(vec![ContentBlock::text(text)]);

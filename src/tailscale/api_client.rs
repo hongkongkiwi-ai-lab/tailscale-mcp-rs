@@ -1,15 +1,41 @@
 use std::sync::Arc;
+#[cfg(feature = "native")]
 use std::time::Duration;
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
-use reqwest::Method;
 use serde_json::{Value, json};
 use tracing::error;
 
 use crate::config::AppConfig;
 use crate::error::AppError;
+#[cfg(feature = "native")]
+use crate::http_backend::ReqwestBackend;
+use crate::http_backend::{HttpBackend, HttpRequest};
+#[cfg(feature = "native")]
 use crate::proxy::apply_proxy_to_client_builder;
 use crate::tailscale::oauth::OAuthTokenProvider;
+
+#[allow(clippy::upper_case_acronyms)]
+#[derive(Debug, Clone, Copy)]
+enum Method {
+    GET,
+    POST,
+    PUT,
+    PATCH,
+    DELETE,
+}
+
+impl Method {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::GET => "GET",
+            Self::POST => "POST",
+            Self::PUT => "PUT",
+            Self::PATCH => "PATCH",
+            Self::DELETE => "DELETE",
+        }
+    }
+}
 
 /// RFC 3986 unreserved characters (`-`, `_`, `.`, `~`) remain unencoded, matching JS `encodeURIComponent`.
 const SEGMENT_ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
@@ -25,11 +51,12 @@ fn encode_segment(segment: &str) -> String {
 #[derive(Clone)]
 pub struct TailscaleApiClient {
     config: Arc<AppConfig>,
-    http: reqwest::Client,
+    http: Arc<dyn HttpBackend>,
     oauth: OAuthTokenProvider,
 }
 
 impl TailscaleApiClient {
+    #[cfg(feature = "native")]
     pub fn new(config: Arc<AppConfig>) -> Self {
         let builder = reqwest::Client::builder()
             .user_agent(concat!("tailscale-mcp-rust/", env!("CARGO_PKG_VERSION")))
@@ -38,8 +65,12 @@ impl TailscaleApiClient {
             .redirect(reqwest::redirect::Policy::none());
         let builder = apply_proxy_to_client_builder(builder, &config.proxy)
             .expect("validated proxy configuration");
-        let http = builder.build().expect("reqwest client");
-        let oauth = OAuthTokenProvider::new(Arc::clone(&config), http.clone());
+        let client = builder.build().expect("reqwest client");
+        Self::with_backend(config, Arc::new(ReqwestBackend::new(client)))
+    }
+
+    pub fn with_backend(config: Arc<AppConfig>, http: Arc<dyn HttpBackend>) -> Self {
+        let oauth = OAuthTokenProvider::with_backend(Arc::clone(&config), Arc::clone(&http));
         Self {
             config,
             http,
@@ -75,35 +106,45 @@ impl TailscaleApiClient {
         let auth = self.auth_header().await?;
         let url = format!("{}/api/v2{path}", self.config.api_base_url);
 
-        let mut req = self
-            .http
-            .request(method, &url)
-            .header("Authorization", auth)
-            .header("Accept", accept.unwrap_or("application/json"));
+        let mut headers = vec![
+            ("Authorization".to_string(), auth),
+            (
+                "Accept".to_string(),
+                accept.unwrap_or("application/json").to_string(),
+            ),
+        ];
 
-        if let Some(body) = json_body {
-            req = req.json(&body);
+        let body = if let Some(body) = json_body {
+            headers.push(("Content-Type".to_string(), "application/json".to_string()));
+            Some(serde_json::to_vec(&body).map_err(|e| AppError::Internal(e.to_string()))?)
         } else if let Some((text, content_type)) = raw_body {
-            req = req.header("Content-Type", content_type).body(text);
-        }
+            headers.push(("Content-Type".to_string(), content_type.to_string()));
+            Some(text.into_bytes())
+        } else {
+            None
+        };
 
-        let resp = req.send().await.map_err(|e| {
-            error!(error = %e, "Tailscale API request failed");
-            AppError::Api {
-                status_code: 0,
-                message: e.to_string(),
-            }
-        })?;
+        let resp = self
+            .http
+            .send(HttpRequest {
+                method: method.as_str().to_string(),
+                url,
+                headers,
+                body,
+            })
+            .await
+            .map_err(|e| {
+                error!(error = %e, "Tailscale API request failed");
+                AppError::Api {
+                    status_code: 0,
+                    message: e,
+                }
+            })?;
 
-        let status = resp.status();
-        let content_type = resp
-            .headers()
-            .get(reqwest::header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("")
-            .to_string();
+        let status = resp.status;
+        let content_type = resp.header("content-type").unwrap_or("").to_string();
 
-        let text = resp.text().await.unwrap_or_default();
+        let text = String::from_utf8_lossy(&resp.body).into_owned();
         let data = if content_type.contains("application/json") && !text.is_empty() {
             serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text.clone()))
         } else if text.is_empty() {
@@ -112,7 +153,7 @@ impl TailscaleApiClient {
             Value::String(text.clone())
         };
 
-        if !status.is_success() {
+        if !(200..300).contains(&status) {
             let message = data
                 .get("message")
                 .and_then(|v| v.as_str())
@@ -122,9 +163,9 @@ impl TailscaleApiClient {
                         .filter(|s| !s.is_empty())
                         .map(ToString::to_string)
                 })
-                .unwrap_or_else(|| format!("HTTP {}", status.as_u16()));
+                .unwrap_or_else(|| format!("HTTP {status}"));
             return Err(AppError::Api {
-                status_code: status.as_u16(),
+                status_code: status,
                 message,
             });
         }

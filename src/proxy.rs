@@ -139,6 +139,7 @@ impl ProxyConfig {
     }
 
     /// Validates that the configured proxy URL (if any) can be parsed by `reqwest`.
+    #[cfg(feature = "native")]
     pub fn validate(&self) -> Result<(), AppError> {
         if let Some(ref raw_url) = self.proxy_url {
             reqwest::Proxy::all(raw_url).map_err(|e| {
@@ -151,6 +152,11 @@ impl ProxyConfig {
         Ok(())
     }
 
+    #[cfg(not(feature = "native"))]
+    pub fn validate(&self) -> Result<(), AppError> {
+        Ok(())
+    }
+
     /// Emits configuration warnings to stderr (never stdout).
     pub fn emit_warnings(&self) {
         for warning in &self.warnings {
@@ -160,6 +166,7 @@ impl ProxyConfig {
 }
 
 /// Applies the resolved outbound proxy and TLS settings onto a `reqwest::ClientBuilder`.
+#[cfg(feature = "native")]
 pub fn apply_proxy_to_client_builder(
     mut builder: reqwest::ClientBuilder,
     config: &ProxyConfig,
