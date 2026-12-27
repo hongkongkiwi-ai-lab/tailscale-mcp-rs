@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "tailscale-mcp",
+  "main": "build/index.js",
+  "compatibility_date": "2026-04-01",
+  "observability": {
+    "enabled": true
+  },
+  "build": {
+    "command": "bash build.sh"
+  }
+}

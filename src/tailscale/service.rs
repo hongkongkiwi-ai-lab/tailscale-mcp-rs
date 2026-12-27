@@ -6,21 +6,36 @@ use tracing::warn;
 
 use crate::config::AppConfig;
 use crate::error::AppError;
+use crate::http_backend::HttpBackend;
 use crate::tailscale::api_client::TailscaleApiClient;
+#[cfg(feature = "native")]
 use crate::tailscale::cli_client::{ConnectOptions, TailscaleCliClient};
 use crate::tailscale::models::{DeviceSummary, TailnetSummary, normalize_device};
 
 #[derive(Clone)]
 pub struct TailscaleService {
     pub api: TailscaleApiClient,
+    #[cfg(feature = "native")]
     pub cli: TailscaleCliClient,
 }
 
 impl TailscaleService {
+    #[cfg(feature = "native")]
     pub fn new(config: Arc<AppConfig>) -> Self {
         let cli = TailscaleCliClient::new(config.cli_path.clone());
         let api = TailscaleApiClient::new(config);
         Self { api, cli }
+    }
+
+    pub fn with_backend(config: Arc<AppConfig>, http: Arc<dyn HttpBackend>) -> Self {
+        #[cfg(feature = "native")]
+        let cli = TailscaleCliClient::new(config.cli_path.clone());
+        let api = TailscaleApiClient::with_backend(config, http);
+        Self {
+            api,
+            #[cfg(feature = "native")]
+            cli,
+        }
     }
 
     pub async fn list_devices(
@@ -31,10 +46,17 @@ impl TailscaleService {
         let raw_devices = match self.api.list_devices(include_routes).await {
             Ok(devices) => devices,
             Err(api_err) => {
-                warn!(error = %api_err, "API device list failed; trying Tailscale CLI");
-                match self.cli.list_devices().await {
-                    Ok(cli_devices) => cli_devices,
-                    Err(_) => return Err(api_err),
+                #[cfg(feature = "native")]
+                {
+                    warn!(error = %api_err, "API device list failed; trying Tailscale CLI");
+                    match self.cli.list_devices().await {
+                        Ok(cli_devices) => cli_devices,
+                        Err(_) => return Err(api_err),
+                    }
+                }
+                #[cfg(not(feature = "native"))]
+                {
+                    return Err(api_err);
                 }
             }
         };
@@ -109,12 +131,14 @@ impl TailscaleService {
     }
 
     pub async fn get_network_status(&self) -> Result<Value, AppError> {
+        #[cfg(feature = "native")]
         if let Ok(cli_status) = self.cli.status().await {
             return Ok(cli_status);
         }
         self.api.get_tailnet_info().await
     }
 
+    #[cfg(feature = "native")]
     pub async fn connect(&self, opts: &ConnectOptions) -> Result<String, AppError> {
         let out = self.cli.connect(opts).await?;
         Ok(if out.is_empty() {
@@ -124,6 +148,7 @@ impl TailscaleService {
         })
     }
 
+    #[cfg(feature = "native")]
     pub async fn disconnect(&self) -> Result<String, AppError> {
         let out = self.cli.disconnect().await?;
         Ok(if out.is_empty() {
@@ -133,11 +158,13 @@ impl TailscaleService {
         })
     }
 
+    #[cfg(feature = "native")]
     pub async fn ping(&self, target: &str, count: u32) -> Result<String, AppError> {
         self.cli.ping(target, count).await
     }
 
     pub async fn get_version(&self) -> Value {
+        #[cfg(feature = "native")]
         if let Ok(version) = self.cli.version().await {
             return Value::String(version);
         }
@@ -148,8 +175,14 @@ impl TailscaleService {
     }
 
     pub async fn get_tailnet_summary(&self) -> TailnetSummary {
+        #[cfg(feature = "native")]
         let (tailnet_res, devices_res) =
             tokio::join!(self.api.get_tailnet_info(), self.list_devices(true, true));
+        #[cfg(not(feature = "native"))]
+        let (tailnet_res, devices_res) = (
+            self.api.get_tailnet_info().await,
+            self.list_devices(true, true).await,
+        );
 
         let devices = match devices_res {
             Ok(d) => d,

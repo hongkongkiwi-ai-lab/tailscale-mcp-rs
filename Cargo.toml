@@ -12,33 +12,48 @@ categories = ["command-line-utilities", "network-programming"]
 [[bin]]
 name = "tailscale-mcp-rust"
 path = "src/main.rs"
+required-features = ["native"]
 
 [lib]
 name = "tailscale_mcp_rust"
 path = "src/lib.rs"
 
+[features]
+default = ["native"]
+native = [
+    "dep:axum",
+    "dep:clap",
+    "dep:dotenvy",
+    "dep:reqwest",
+    "dep:rmcp",
+    "dep:tokio",
+    "dep:tracing-subscriber",
+]
+wasm = []
+
 [dependencies]
+async-trait = "0.1"
 rmcp = { version = "3.17", features = [
     "server",
     "macros",
     "transport-io",
     "transport-streamable-http-server",
-] }
-axum = { version = "0.8", features = ["macros"] }
-clap = { version = "4", features = ["derive", "env"] }
-dotenvy = "0.15"
+], optional = true }
+axum = { version = "0.8", features = ["macros"], optional = true }
+clap = { version = "4", features = ["derive", "env"], optional = true }
+dotenvy = { version = "0.15", optional = true }
 ipnet = "2"
 percent-encoding = "2"
 regex = "1"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"], optional = true }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 subtle = "2"
 thiserror = "2"
-tokio = { version = "1", features = ["full"] }
+tokio = { version = "1", features = ["full"], optional = true }
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"], optional = true }
 url = "2"
 
 [dev-dependencies]
