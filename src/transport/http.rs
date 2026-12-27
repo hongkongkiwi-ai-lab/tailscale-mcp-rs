@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
 use axum::middleware;
 use axum::routing::get;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
@@ -16,6 +17,8 @@ use crate::error::AppError;
 use crate::mcp::server::TailscaleMcpServer;
 use crate::security::auth::{HttpAuthState, http_auth_middleware};
 use crate::security::rate_limit::{RateLimiter, rate_limit_middleware};
+
+const MAX_HTTP_BODY_BYTES: usize = 2 * 1024 * 1024; // 2 MiB
 
 pub fn build_http_router(config: Arc<AppConfig>) -> Result<Router, AppError> {
     let bearer_token = config.http_bearer_token.clone().ok_or_else(|| {
@@ -54,12 +57,42 @@ pub fn build_http_router(config: Arc<AppConfig>) -> Result<Router, AppError> {
             }),
         )
         .merge(mcp_router)
+        .layer(DefaultBodyLimit::max(MAX_HTTP_BODY_BYTES))
         .layer(middleware::from_fn(move |req, next| {
             let limiter = Arc::clone(&rate_limiter);
             rate_limit_middleware(limiter, req, next)
         }));
 
     Ok(app)
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        if let Ok(mut sigterm) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            sigterm.recv().await;
+        } else {
+            std::future::pending::<()>().await;
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        () = ctrl_c => {
+            info!("Received SIGINT, shutting down Tailscale MCP HTTP server gracefully");
+        }
+        () = terminate => {
+            info!("Received SIGTERM, shutting down Tailscale MCP HTTP server gracefully");
+        }
+    }
 }
 
 pub async fn start_http_transport(config: Arc<AppConfig>) -> Result<(), AppError> {
@@ -80,6 +113,7 @@ pub async fn start_http_transport(config: Arc<AppConfig>) -> Result<(), AppError
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
+    .with_graceful_shutdown(shutdown_signal())
     .await
     .map_err(|e| AppError::Internal(format!("HTTP server error: {e}")))?;
 
