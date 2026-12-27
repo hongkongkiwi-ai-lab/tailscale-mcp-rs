@@ -1,0 +1,52 @@
+[package]
+name = "tailscale-mcp-rust"
+version = "1.0.0"
+edition = "2024"
+description = "Pure-Rust Model Context Protocol (MCP) server for Tailscale (API v2 + CLI, stdio & Streamable HTTP)"
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/hongkongkiwi-ai-lab/tailscale-mcp-rust"
+keywords = ["tailscale", "mcp", "model-context-protocol", "networking", "vpn"]
+categories = ["command-line-utilities", "network-programming"]
+
+[[bin]]
+name = "tailscale-mcp-rust"
+path = "src/main.rs"
+
+[lib]
+name = "tailscale_mcp_rust"
+path = "src/lib.rs"
+
+[dependencies]
+rmcp = { version = "3.17", features = [
+    "server",
+    "macros",
+    "transport-io",
+    "transport-streamable-http-server",
+] }
+axum = { version = "0.8", features = ["macros"] }
+clap = { version = "4", features = ["derive", "env"] }
+dotenvy = "0.15"
+ipnet = "2"
+percent-encoding = "2"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+subtle = "2"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+url = "2"
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }
+wiremock = "0.6"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

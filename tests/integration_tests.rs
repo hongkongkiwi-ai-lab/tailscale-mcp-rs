@@ -1,0 +1,311 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use serde_json::json;
+use tower::ServiceExt;
+use wiremock::matchers::{header, method, path, query_param};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+use tailscale_mcp_rust::config::{AppConfig, CliArgs, ToolRisk, TransportMode};
+use tailscale_mcp_rust::security::auth::{
+    is_allowed_host, normalize_allowed_host, normalize_host_header, validate_bearer_token,
+};
+use tailscale_mcp_rust::security::rate_limit::RateLimiter;
+use tailscale_mcp_rust::security::redaction::redact;
+use tailscale_mcp_rust::security::scopes::require_risk;
+use tailscale_mcp_rust::tailscale::service::TailscaleService;
+use tailscale_mcp_rust::tailscale::validation::{
+    is_valid_cidr, is_valid_ip, validate_routes, validate_string_input, validate_target,
+};
+use tailscale_mcp_rust::transport::http::build_http_router;
+
+fn default_args() -> CliArgs {
+    CliArgs {
+        stdio: false,
+        http: false,
+        host: None,
+        port: None,
+    }
+}
+
+fn kv(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs
+        .iter()
+        .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+        .collect()
+}
+
+#[test]
+fn config_requires_credentials() {
+    let err = AppConfig::from_pairs(&[], &default_args()).unwrap_err();
+    assert!(err.to_string().contains("Set OAuth credentials"));
+}
+
+#[test]
+fn config_rejects_partial_oauth() {
+    let err = AppConfig::from_pairs(
+        &kv(&[("TAILSCALE_OAUTH_CLIENT_ID", "cid")]),
+        &default_args(),
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("Set both"));
+}
+
+#[test]
+fn config_rejects_plaintext_non_localhost_api_url() {
+    let err = AppConfig::from_pairs(
+        &kv(&[
+            ("TAILSCALE_API_KEY", "tskey-api-test"),
+            ("TAILSCALE_API_BASE_URL", "http://example.com"),
+        ]),
+        &default_args(),
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("must use https"));
+}
+
+#[test]
+fn config_allows_localhost_http_api_url() {
+    let cfg = AppConfig::from_pairs(
+        &kv(&[
+            ("TAILSCALE_API_KEY", "tskey-api-test"),
+            ("TAILSCALE_API_BASE_URL", "http://127.0.0.1:8080/"),
+        ]),
+        &default_args(),
+    )
+    .unwrap();
+    assert_eq!(cfg.api_base_url, "http://127.0.0.1:8080");
+    assert_eq!(cfg.transport, TransportMode::Stdio);
+    assert_eq!(cfg.allowed_tool_risk, ToolRisk::Read);
+}
+
+#[test]
+fn config_http_requires_32_char_bearer_token() {
+    let mut args = default_args();
+    args.http = true;
+    let err = AppConfig::from_pairs(&kv(&[("TAILSCALE_API_KEY", "tskey-api-test")]), &args)
+        .unwrap_err();
+    assert!(err.to_string().contains("MCP_HTTP_BEARER_TOKEN"));
+
+    let err_short = AppConfig::from_pairs(
+        &kv(&[
+            ("TAILSCALE_API_KEY", "tskey-api-test"),
+            ("MCP_HTTP_BEARER_TOKEN", "too-short"),
+        ]),
+        &args,
+    )
+    .unwrap_err();
+    assert!(err_short.to_string().contains("at least 32"));
+}
+
+#[test]
+fn risk_gating_enforces_hierarchy() {
+    let cfg = AppConfig::from_pairs(
+        &kv(&[
+            ("TAILSCALE_API_KEY", "tskey-api-test"),
+            ("TAILSCALE_ALLOWED_TOOL_RISK", "write"),
+        ]),
+        &default_args(),
+    )
+    .unwrap();
+    assert!(require_risk(&cfg, ToolRisk::Read).is_ok());
+    assert!(require_risk(&cfg, ToolRisk::Write).is_ok());
+    assert!(require_risk(&cfg, ToolRisk::Admin).is_err());
+}
+
+#[test]
+fn redaction_strips_secrets() {
+    let raw = "cmd --authkey=tskey-auth-abc123 Authorization: Bearer secretToken123 clientSecret=mysecret";
+    let safe = redact(raw);
+    assert!(!safe.contains("tskey-auth-abc123"));
+    assert!(!safe.contains("secretToken123"));
+    assert!(!safe.contains("mysecret"));
+    assert!(safe.contains("[REDACTED]"));
+}
+
+#[test]
+fn host_and_bearer_validation() {
+    assert!(validate_bearer_token(
+        Some("Bearer 12345678901234567890123456789012"),
+        "12345678901234567890123456789012"
+    ));
+    assert!(!validate_bearer_token(
+        Some("Bearer wrong"),
+        "12345678901234567890123456789012"
+    ));
+    assert!(!validate_bearer_token(None, "token"));
+
+    assert_eq!(normalize_host_header("[::1]:3000"), "::1");
+    assert_eq!(normalize_allowed_host("[::1]"), "::1");
+    assert!(is_allowed_host(Some("localhost:3000"), &[]));
+    assert!(is_allowed_host(Some("127.0.0.1:3000"), &[]));
+    assert!(is_allowed_host(Some("[::1]:3000"), &[]));
+    assert!(is_allowed_host(Some("sub.localhost:3000"), &[]));
+    assert!(!is_allowed_host(Some("evil.com"), &[]));
+    assert!(is_allowed_host(
+        Some("mcp.internal:3000"),
+        &["mcp.internal".to_string()]
+    ));
+}
+
+#[test]
+fn rate_limiter_enforces_limit() {
+    let limiter = RateLimiter::new(2, Duration::from_secs(60));
+    assert!(limiter.check("127.0.0.1"));
+    assert!(limiter.check("127.0.0.1"));
+    assert!(!limiter.check("127.0.0.1"));
+    assert!(limiter.check("10.0.0.1"));
+}
+
+#[test]
+fn target_and_route_validation() {
+    assert!(is_valid_ip("100.64.0.1"));
+    assert!(is_valid_ip("fd7a:115c:a1e0::1"));
+    assert!(!is_valid_ip("999.0.0.1"));
+
+    assert!(is_valid_cidr("10.0.0.0/24"));
+    assert!(is_valid_cidr("::/0"));
+    assert!(!is_valid_cidr("10.0.0.0/33"));
+
+    assert!(validate_target("100.64.0.1").is_ok());
+    assert!(validate_target("my-host.tailnet.ts.net").is_ok());
+    assert!(validate_target("host;rm -rf /").is_err());
+    assert!(validate_target("--flag").is_err());
+    assert!(validate_target("999.999.999.999").is_err());
+
+    assert!(validate_string_input("my-host", "hostname").is_ok());
+    assert!(validate_string_input("bad$(cmd)", "hostname").is_err());
+
+    assert!(validate_routes(&["10.0.0.0/24".to_string()]).is_ok());
+    assert!(validate_routes(&[]).is_err());
+    assert!(validate_routes(&["not-a-cidr".to_string()]).is_err());
+}
+
+#[tokio::test]
+async fn api_client_oauth_and_devices() {
+    let mock_server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path("/api/v2/oauth/token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "access_token": "oauth-access-token-xyz",
+            "expires_in": 3600,
+            "token_type": "Bearer"
+        })))
+        .expect(1)
+        .mount(&mock_server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/api/v2/tailnet/-/devices"))
+        .and(query_param("fields", "all"))
+        .and(header("Authorization", "Bearer oauth-access-token-xyz"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "devices": [
+                {
+                    "id": "dev-1",
+                    "name": "macbook.tailnet.ts.net",
+                    "hostname": "macbook",
+                    "os": "macOS",
+                    "online": true,
+                    "authorized": true,
+                    "addresses": ["100.64.0.10"],
+                    "advertisedRoutes": ["0.0.0.0/0"],
+                    "enabledRoutes": ["0.0.0.0/0"],
+                    "tags": ["tag:dev"]
+                }
+            ]
+        })))
+        .mount(&mock_server)
+        .await;
+
+    let cfg = Arc::new(
+        AppConfig::from_pairs(
+            &kv(&[
+                ("TAILSCALE_OAUTH_CLIENT_ID", "cid"),
+                ("TAILSCALE_OAUTH_CLIENT_SECRET", "csecret"),
+                ("TAILSCALE_API_BASE_URL", &mock_server.uri()),
+            ]),
+            &default_args(),
+        )
+        .unwrap(),
+    );
+
+    let svc = TailscaleService::new(cfg);
+    // Call twice to verify OAuth token caching (expect(1) on token endpoint)
+    let devices_first = svc.list_devices(true, true).await.unwrap();
+    let devices_second = svc.list_devices(true, true).await.unwrap();
+    assert_eq!(devices_first.len(), 1);
+    assert_eq!(devices_second.len(), 1);
+    assert_eq!(devices_first[0].id, "dev-1");
+    assert_eq!(
+        devices_first[0].advertised_routes.as_deref(),
+        Some(&["0.0.0.0/0".to_string()][..])
+    );
+}
+
+#[tokio::test]
+async fn http_router_health_and_auth_middleware() {
+    let token = "0123456789abcdef0123456789abcdef";
+    let mut args = default_args();
+    args.http = true;
+    let cfg = Arc::new(
+        AppConfig::from_pairs(
+            &kv(&[
+                ("TAILSCALE_API_KEY", "tskey-api-test"),
+                ("MCP_HTTP_BEARER_TOKEN", token),
+            ]),
+            &args,
+        )
+        .unwrap(),
+    );
+
+    let app = build_http_router(cfg).unwrap();
+
+    // /health is open
+    let health_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/health")
+                .header("Host", "localhost:3000")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(health_resp.status(), StatusCode::OK);
+
+    // /mcp rejects evil Host header (DNS rebinding protection)
+    let bad_host_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header("Host", "evil.example.com")
+                .header("Authorization", format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_host_resp.status(), StatusCode::FORBIDDEN);
+
+    // /mcp rejects missing/wrong bearer token
+    let unauth_resp = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header("Host", "localhost:3000")
+                .header("Authorization", "Bearer wrong-token")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unauth_resp.status(), StatusCode::UNAUTHORIZED);
+}

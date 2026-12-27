@@ -1,0 +1,360 @@
+use std::sync::Arc;
+
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+use reqwest::Method;
+use serde_json::{Value, json};
+use tracing::error;
+
+use crate::config::AppConfig;
+use crate::error::AppError;
+use crate::tailscale::oauth::OAuthTokenProvider;
+
+/// RFC 3986 unreserved characters (`-`, `_`, `.`, `~`) remain unencoded, matching JS `encodeURIComponent`.
+const SEGMENT_ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'~');
+
+fn encode_segment(segment: &str) -> String {
+    utf8_percent_encode(segment, SEGMENT_ENCODE_SET).to_string()
+}
+
+#[derive(Clone)]
+pub struct TailscaleApiClient {
+    config: Arc<AppConfig>,
+    http: reqwest::Client,
+    oauth: OAuthTokenProvider,
+}
+
+impl TailscaleApiClient {
+    pub fn new(config: Arc<AppConfig>) -> Self {
+        let http = reqwest::Client::builder()
+            .user_agent(concat!("tailscale-mcp-rust/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .expect("reqwest client");
+        let oauth = OAuthTokenProvider::new(Arc::clone(&config), http.clone());
+        Self {
+            config,
+            http,
+            oauth,
+        }
+    }
+
+    fn tailnet(&self) -> String {
+        encode_segment(&self.config.tailnet)
+    }
+
+    async fn auth_header(&self) -> Result<String, AppError> {
+        if self.oauth.is_configured() {
+            let token = self.oauth.get_access_token().await?;
+            return Ok(format!("Bearer {token}"));
+        }
+        if let Some(ref key) = self.config.api_key {
+            return Ok(format!("Bearer {key}"));
+        }
+        Err(AppError::Config(
+            "No Tailscale API credentials configured".to_string(),
+        ))
+    }
+
+    async fn request(
+        &self,
+        method: Method,
+        path: &str,
+        json_body: Option<Value>,
+        raw_body: Option<(String, &'static str)>,
+        accept: Option<&'static str>,
+    ) -> Result<Value, AppError> {
+        let auth = self.auth_header().await?;
+        let url = format!("{}/api/v2{path}", self.config.api_base_url);
+
+        let mut req = self
+            .http
+            .request(method, &url)
+            .header("Authorization", auth)
+            .header("Accept", accept.unwrap_or("application/json"));
+
+        if let Some(body) = json_body {
+            req = req.json(&body);
+        } else if let Some((text, content_type)) = raw_body {
+            req = req.header("Content-Type", content_type).body(text);
+        }
+
+        let resp = req.send().await.map_err(|e| {
+            error!(error = %e, "Tailscale API request failed");
+            AppError::Api {
+                status_code: 0,
+                message: e.to_string(),
+            }
+        })?;
+
+        let status = resp.status();
+        let content_type = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+
+        let text = resp.text().await.unwrap_or_default();
+        let data = if content_type.contains("application/json") && !text.is_empty() {
+            serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text.clone()))
+        } else if text.is_empty() {
+            Value::Null
+        } else {
+            Value::String(text.clone())
+        };
+
+        if !status.is_success() {
+            let message = data
+                .get("message")
+                .and_then(|v| v.as_str())
+                .map(ToString::to_string)
+                .or_else(|| {
+                    data.as_str()
+                        .filter(|s| !s.is_empty())
+                        .map(ToString::to_string)
+                })
+                .unwrap_or_else(|| format!("HTTP {}", status.as_u16()));
+            return Err(AppError::Api {
+                status_code: status.as_u16(),
+                message,
+            });
+        }
+
+        Ok(data)
+    }
+
+    // --- Devices ---
+
+    pub async fn list_devices(&self, include_routes: bool) -> Result<Vec<Value>, AppError> {
+        let fields = if include_routes { "all" } else { "default" };
+        let path = format!("/tailnet/{}/devices?fields={fields}", self.tailnet());
+        let data = self.request(Method::GET, &path, None, None, None).await?;
+        let devices = data
+            .get("devices")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        Ok(devices)
+    }
+
+    pub async fn get_device(&self, device_id: &str) -> Result<Value, AppError> {
+        let path = format!("/device/{}", encode_segment(device_id));
+        self.request(Method::GET, &path, None, None, None).await
+    }
+
+    pub async fn set_device_authorized(
+        &self,
+        device_id: &str,
+        authorized: bool,
+    ) -> Result<Value, AppError> {
+        let path = format!("/device/{}/authorized", encode_segment(device_id));
+        self.request(
+            Method::POST,
+            &path,
+            Some(json!({ "authorized": authorized })),
+            None,
+            None,
+        )
+        .await
+    }
+
+    pub async fn delete_device(&self, device_id: &str) -> Result<Value, AppError> {
+        let path = format!("/device/{}", encode_segment(device_id));
+        self.request(Method::DELETE, &path, None, None, None).await
+    }
+
+    pub async fn expire_device_key(&self, device_id: &str) -> Result<Value, AppError> {
+        let path = format!("/device/{}/expire", encode_segment(device_id));
+        self.request(Method::POST, &path, None, None, None).await
+    }
+
+    pub async fn get_device_routes(&self, device_id: &str) -> Result<Value, AppError> {
+        let path = format!("/device/{}/routes", encode_segment(device_id));
+        self.request(Method::GET, &path, None, None, None).await
+    }
+
+    pub async fn set_device_routes(
+        &self,
+        device_id: &str,
+        routes: &[String],
+    ) -> Result<Value, AppError> {
+        let path = format!("/device/{}/routes", encode_segment(device_id));
+        self.request(
+            Method::POST,
+            &path,
+            Some(json!({ "routes": routes })),
+            None,
+            None,
+        )
+        .await
+    }
+
+    pub async fn set_device_tags(
+        &self,
+        device_id: &str,
+        tags: &[String],
+    ) -> Result<Value, AppError> {
+        let path = format!("/device/{}/tags", encode_segment(device_id));
+        self.request(
+            Method::POST,
+            &path,
+            Some(json!({ "tags": tags })),
+            None,
+            None,
+        )
+        .await
+    }
+
+    // --- Tailnet & ACL ---
+
+    pub async fn get_tailnet_info(&self) -> Result<Value, AppError> {
+        let path = format!("/tailnet/{}", self.tailnet());
+        self.request(Method::GET, &path, None, None, None).await
+    }
+
+    pub async fn get_acl(&self) -> Result<Value, AppError> {
+        let path = format!("/tailnet/{}/acl", self.tailnet());
+        self.request(Method::GET, &path, None, None, Some("application/hujson"))
+            .await
+    }
+
+    pub async fn update_acl(&self, acl_config: String) -> Result<Value, AppError> {
+        let path = format!("/tailnet/{}/acl", self.tailnet());
+        self.request(
+            Method::POST,
+            &path,
+            None,
+            Some((acl_config, "application/hujson")),
+            None,
+        )
+        .await
+    }
+
+    pub async fn validate_acl(&self, acl_config: String) -> Result<Value, AppError> {
+        let path = format!("/tailnet/{}/acl/validate", self.tailnet());
+        self.request(
+            Method::POST,
+            &path,
+            None,
+            Some((acl_config, "application/hujson")),
+            None,
+        )
+        .await
+    }
+
+    // --- DNS ---
+
+    pub async fn get_dns_nameservers(&self) -> Result<Value, AppError> {
+        let path = format!("/tailnet/{}/dns/nameservers", self.tailnet());
+        self.request(Method::GET, &path, None, None, None).await
+    }
+
+    pub async fn set_dns_nameservers(&self, dns: &[String]) -> Result<Value, AppError> {
+        let path = format!("/tailnet/{}/dns/nameservers", self.tailnet());
+        self.request(Method::POST, &path, Some(json!({ "dns": dns })), None, None)
+            .await
+    }
+
+    pub async fn get_dns_preferences(&self) -> Result<Value, AppError> {
+        let path = format!("/tailnet/{}/dns/preferences", self.tailnet());
+        self.request(Method::GET, &path, None, None, None).await
+    }
+
+    pub async fn set_dns_preferences(&self, magic_dns: bool) -> Result<Value, AppError> {
+        let path = format!("/tailnet/{}/dns/preferences", self.tailnet());
+        self.request(
+            Method::POST,
+            &path,
+            Some(json!({ "magicDNS": magic_dns })),
+            None,
+            None,
+        )
+        .await
+    }
+
+    pub async fn get_dns_search_paths(&self) -> Result<Value, AppError> {
+        let path = format!("/tailnet/{}/dns/searchpaths", self.tailnet());
+        self.request(Method::GET, &path, None, None, None).await
+    }
+
+    pub async fn set_dns_search_paths(&self, search_paths: &[String]) -> Result<Value, AppError> {
+        let path = format!("/tailnet/{}/dns/searchpaths", self.tailnet());
+        self.request(
+            Method::POST,
+            &path,
+            Some(json!({ "searchPaths": search_paths })),
+            None,
+            None,
+        )
+        .await
+    }
+
+    // --- Auth Keys ---
+
+    pub async fn list_auth_keys(&self) -> Result<Value, AppError> {
+        let path = format!("/tailnet/{}/keys", self.tailnet());
+        self.request(Method::GET, &path, None, None, None).await
+    }
+
+    pub async fn create_auth_key(&self, key_config: Value) -> Result<Value, AppError> {
+        let path = format!("/tailnet/{}/keys", self.tailnet());
+        self.request(Method::POST, &path, Some(key_config), None, None)
+            .await
+    }
+
+    pub async fn delete_auth_key(&self, key_id: &str) -> Result<Value, AppError> {
+        let path = format!(
+            "/tailnet/{}/keys/{}",
+            self.tailnet(),
+            encode_segment(key_id)
+        );
+        self.request(Method::DELETE, &path, None, None, None).await
+    }
+
+    // --- Tailnet Settings ---
+
+    pub async fn get_tailnet_settings(&self) -> Result<Value, AppError> {
+        let path = format!("/tailnet/{}/settings", self.tailnet());
+        self.request(Method::GET, &path, None, None, None).await
+    }
+
+    pub async fn set_tailnet_settings(&self, settings: Value) -> Result<Value, AppError> {
+        let path = format!("/tailnet/{}/settings", self.tailnet());
+        self.request(Method::POST, &path, Some(settings), None, None)
+            .await
+    }
+
+    // --- Webhooks ---
+
+    pub async fn list_webhooks(&self) -> Result<Value, AppError> {
+        let path = format!("/tailnet/{}/webhooks", self.tailnet());
+        self.request(Method::GET, &path, None, None, None).await
+    }
+
+    pub async fn create_webhook(&self, config: Value) -> Result<Value, AppError> {
+        let path = format!("/tailnet/{}/webhooks", self.tailnet());
+        self.request(Method::POST, &path, Some(config), None, None)
+            .await
+    }
+
+    pub async fn delete_webhook(&self, webhook_id: &str) -> Result<Value, AppError> {
+        let path = format!(
+            "/tailnet/{}/webhooks/{}",
+            self.tailnet(),
+            encode_segment(webhook_id)
+        );
+        self.request(Method::DELETE, &path, None, None, None).await
+    }
+
+    pub async fn test_webhook(&self, webhook_id: &str) -> Result<Value, AppError> {
+        let path = format!(
+            "/tailnet/{}/webhooks/{}/test",
+            self.tailnet(),
+            encode_segment(webhook_id)
+        );
+        self.request(Method::POST, &path, None, None, None).await
+    }
+}
