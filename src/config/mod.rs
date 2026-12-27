@@ -235,8 +235,8 @@ impl AppConfig {
     ) -> Result<Self, AppError> {
         let clean = |v: Option<String>| v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
         let tailnet = clean(tailnet).unwrap_or_else(|| "-".to_string());
-        let api_base_url = clean(api_base_url)
-            .unwrap_or_else(|| "https://api.tailscale.com".to_string());
+        let api_base_url =
+            clean(api_base_url).unwrap_or_else(|| "https://api.tailscale.com".to_string());
         validate_api_base_url(&api_base_url)?;
 
         let api_key = clean(api_key);

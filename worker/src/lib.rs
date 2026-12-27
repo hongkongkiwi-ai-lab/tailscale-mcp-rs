@@ -75,8 +75,12 @@ impl WorkerHttpBackend {
             init.with_body(Some(js_array.into()));
         }
 
-        let req = Request::new_with_init(&request.url, &init)
-            .map_err(|e| format!("Failed to construct Worker Request for {}: {e}", request.url))?;
+        let req = Request::new_with_init(&request.url, &init).map_err(|e| {
+            format!(
+                "Failed to construct Worker Request for {}: {e}",
+                request.url
+            )
+        })?;
         let mut response = Fetch::Request(req)
             .send()
             .await
@@ -84,10 +88,12 @@ impl WorkerHttpBackend {
 
         let status = response.status_code();
         let headers: Vec<(String, String)> = response.headers().entries().collect();
-        let body = response
-            .bytes()
-            .await
-            .map_err(|e| format!("Failed to read Worker response body for {}: {e}", request.url))?;
+        let body = response.bytes().await.map_err(|e| {
+            format!(
+                "Failed to read Worker response body for {}: {e}",
+                request.url
+            )
+        })?;
 
         Ok(HttpResponse {
             status,
@@ -153,34 +159,202 @@ fn tool_def(
 
 fn tools_list() -> Value {
     json!([
-        tool_def("list_devices", "List devices in the configured Tailscale tailnet.", schema::<ListDevicesParams>(), true, false),
-        tool_def("device_action", "Authorize, deauthorize, delete, or expire a device key.", schema::<DeviceActionParams>(), false, true),
-        tool_def("manage_routes", "Enable or disable advertised routes for a device.", schema::<ManageRoutesParams>(), false, true),
-        tool_def("get_network_status", "Get current Tailscale network status.", schema::<NetworkStatusParams>(), true, false),
-        tool_def("connect_network", "Connect this host to Tailscale with optional CLI flags (requires local CLI; unavailable in Workers).", schema::<ConnectNetworkParams>(), false, true),
-        tool_def("disconnect_network", "Disconnect this host from Tailscale (requires local CLI; unavailable in Workers).", empty_schema(), false, true),
-        tool_def("ping_peer", "Ping a Tailscale peer through the local Tailscale CLI (unavailable in Workers).", schema::<PingPeerParams>(), true, false),
-        tool_def("get_version", "Get local Tailscale CLI version information.", empty_schema(), true, false),
-        tool_def("manage_acl", "Read, validate, preview, or update the tailnet ACL policy.", schema::<ManageAclParams>(), false, false),
-        tool_def("manage_dns", "Read or update Tailscale DNS settings (nameservers, MagicDNS, search paths, split DNS, and full DNS config).", schema::<ManageDnsParams>(), false, false),
-        tool_def("manage_keys", "List, get, create, or delete Tailscale auth keys.", schema::<ManageKeysParams>(), false, true),
-        tool_def("manage_policy_file", "Read or update the tailnet policy file.", schema::<ManagePolicyFileParams>(), false, false),
-        tool_def("manage_network_lock", "Network lock status and mutation operations.", schema::<ManageNetworkLockParams>(), false, false),
-        tool_def("get_tailnet_info", "Get detailed information about the configured tailnet.", schema::<GetTailnetInfoParams>(), true, false),
-        tool_def("manage_file_sharing", "Read or update tailnet file sharing settings.", schema::<ManageFileSharingParams>(), false, false),
-        tool_def("manage_exit_nodes", "List exit nodes, set local exit node, or advertise routes.", schema::<ManageExitNodesParams>(), false, false),
-        tool_def("manage_webhooks", "List, get, create, update, test, rotate secret, or delete Tailscale webhooks.", schema::<ManageWebhooksParams>(), false, false),
-        tool_def("manage_device_tags", "Read or update tags for a device.", schema::<ManageDeviceTagsParams>(), false, false),
-        tool_def("get_version_info", "Compatibility alias for server version details.", empty_schema(), true, false),
-        tool_def("get_device", "Get full details for a single Tailscale device by ID.", schema::<GetDeviceParams>(), true, false),
-        tool_def("manage_device_config", "Rename a device, set its IPv4 address, toggle key expiry, or manage custom device posture attributes.", schema::<ManageDeviceConfigParams>(), false, false),
-        tool_def("manage_users", "List, inspect, approve, suspend, restore, delete, or update roles for tailnet users.", schema::<ManageUsersParams>(), false, true),
-        tool_def("manage_contacts", "Read or update tailnet contact email addresses (account, support, security).", schema::<ManageContactsParams>(), false, false),
-        tool_def("manage_tailnet_settings", "Read or update full tailnet settings (device approval, key expiry, network flow logs, posture, etc.).", schema::<ManageTailnetSettingsParams>(), false, false),
-        tool_def("manage_logging", "Query tailnet configuration audit logs, network flow logs, or logstream status/configuration.", schema::<ManageLoggingParams>(), false, false),
-        tool_def("manage_posture", "List, create, update, or delete device posture provider integrations.", schema::<ManagePostureParams>(), false, false),
-        tool_def("manage_invites", "List, create, or delete device sharing invites and user invites.", schema::<ManageInvitesParams>(), false, false),
-        tool_def("manage_services", "List, inspect, create/update, delete, or approve devices for Tailscale Services (VIPServices).", schema::<ManageServicesParams>(), false, false)
+        tool_def(
+            "list_devices",
+            "List devices in the configured Tailscale tailnet.",
+            schema::<ListDevicesParams>(),
+            true,
+            false
+        ),
+        tool_def(
+            "device_action",
+            "Authorize, deauthorize, delete, or expire a device key.",
+            schema::<DeviceActionParams>(),
+            false,
+            true
+        ),
+        tool_def(
+            "manage_routes",
+            "Enable or disable advertised routes for a device.",
+            schema::<ManageRoutesParams>(),
+            false,
+            true
+        ),
+        tool_def(
+            "get_network_status",
+            "Get current Tailscale network status.",
+            schema::<NetworkStatusParams>(),
+            true,
+            false
+        ),
+        tool_def(
+            "connect_network",
+            "Connect this host to Tailscale with optional CLI flags (requires local CLI; unavailable in Workers).",
+            schema::<ConnectNetworkParams>(),
+            false,
+            true
+        ),
+        tool_def(
+            "disconnect_network",
+            "Disconnect this host from Tailscale (requires local CLI; unavailable in Workers).",
+            empty_schema(),
+            false,
+            true
+        ),
+        tool_def(
+            "ping_peer",
+            "Ping a Tailscale peer through the local Tailscale CLI (unavailable in Workers).",
+            schema::<PingPeerParams>(),
+            true,
+            false
+        ),
+        tool_def(
+            "get_version",
+            "Get local Tailscale CLI version information.",
+            empty_schema(),
+            true,
+            false
+        ),
+        tool_def(
+            "manage_acl",
+            "Read, validate, preview, or update the tailnet ACL policy.",
+            schema::<ManageAclParams>(),
+            false,
+            false
+        ),
+        tool_def(
+            "manage_dns",
+            "Read or update Tailscale DNS settings (nameservers, MagicDNS, search paths, split DNS, and full DNS config).",
+            schema::<ManageDnsParams>(),
+            false,
+            false
+        ),
+        tool_def(
+            "manage_keys",
+            "List, get, create, or delete Tailscale auth keys.",
+            schema::<ManageKeysParams>(),
+            false,
+            true
+        ),
+        tool_def(
+            "manage_policy_file",
+            "Read or update the tailnet policy file.",
+            schema::<ManagePolicyFileParams>(),
+            false,
+            false
+        ),
+        tool_def(
+            "manage_network_lock",
+            "Network lock status and mutation operations.",
+            schema::<ManageNetworkLockParams>(),
+            false,
+            false
+        ),
+        tool_def(
+            "get_tailnet_info",
+            "Get detailed information about the configured tailnet.",
+            schema::<GetTailnetInfoParams>(),
+            true,
+            false
+        ),
+        tool_def(
+            "manage_file_sharing",
+            "Read or update tailnet file sharing settings.",
+            schema::<ManageFileSharingParams>(),
+            false,
+            false
+        ),
+        tool_def(
+            "manage_exit_nodes",
+            "List exit nodes, set local exit node, or advertise routes.",
+            schema::<ManageExitNodesParams>(),
+            false,
+            false
+        ),
+        tool_def(
+            "manage_webhooks",
+            "List, get, create, update, test, rotate secret, or delete Tailscale webhooks.",
+            schema::<ManageWebhooksParams>(),
+            false,
+            false
+        ),
+        tool_def(
+            "manage_device_tags",
+            "Read or update tags for a device.",
+            schema::<ManageDeviceTagsParams>(),
+            false,
+            false
+        ),
+        tool_def(
+            "get_version_info",
+            "Compatibility alias for server version details.",
+            empty_schema(),
+            true,
+            false
+        ),
+        tool_def(
+            "get_device",
+            "Get full details for a single Tailscale device by ID.",
+            schema::<GetDeviceParams>(),
+            true,
+            false
+        ),
+        tool_def(
+            "manage_device_config",
+            "Rename a device, set its IPv4 address, toggle key expiry, or manage custom device posture attributes.",
+            schema::<ManageDeviceConfigParams>(),
+            false,
+            false
+        ),
+        tool_def(
+            "manage_users",
+            "List, inspect, approve, suspend, restore, delete, or update roles for tailnet users.",
+            schema::<ManageUsersParams>(),
+            false,
+            true
+        ),
+        tool_def(
+            "manage_contacts",
+            "Read or update tailnet contact email addresses (account, support, security).",
+            schema::<ManageContactsParams>(),
+            false,
+            false
+        ),
+        tool_def(
+            "manage_tailnet_settings",
+            "Read or update full tailnet settings (device approval, key expiry, network flow logs, posture, etc.).",
+            schema::<ManageTailnetSettingsParams>(),
+            false,
+            false
+        ),
+        tool_def(
+            "manage_logging",
+            "Query tailnet configuration audit logs, network flow logs, or logstream status/configuration.",
+            schema::<ManageLoggingParams>(),
+            false,
+            false
+        ),
+        tool_def(
+            "manage_posture",
+            "List, create, update, or delete device posture provider integrations.",
+            schema::<ManagePostureParams>(),
+            false,
+            false
+        ),
+        tool_def(
+            "manage_invites",
+            "List, create, or delete device sharing invites and user invites.",
+            schema::<ManageInvitesParams>(),
+            false,
+            false
+        ),
+        tool_def(
+            "manage_services",
+            "List, inspect, create/update, delete, or approve devices for Tailscale Services (VIPServices).",
+            schema::<ManageServicesParams>(),
+            false,
+            false
+        )
     ])
 }
 
@@ -193,7 +367,10 @@ async fn call_tool(
     fn parse<T: serde::de::DeserializeOwned>(val: Value) -> std::result::Result<T, AppError> {
         serde_json::from_value(val).map_err(|e| AppError::Validation(e.to_string()))
     }
-    fn require_str<'a>(val: Option<&'a str>, field: &str) -> std::result::Result<&'a str, AppError> {
+    fn require_str<'a>(
+        val: Option<&'a str>,
+        field: &str,
+    ) -> std::result::Result<&'a str, AppError> {
         val.filter(|s| !s.is_empty())
             .ok_or_else(|| AppError::Validation(format!("{field} is required")))
     }
@@ -216,7 +393,9 @@ async fn call_tool(
             };
             require_risk(config, required)?;
             if p.device_id.is_empty() {
-                return Err(AppError::Validation("deviceId must not be empty".to_string()));
+                return Err(AppError::Validation(
+                    "deviceId must not be empty".to_string(),
+                ));
             }
             let message = tailscale.device_action(&p.device_id, &p.action).await?;
             Ok(json!({ "message": message }))
@@ -225,7 +404,9 @@ async fn call_tool(
             require_risk(config, ToolRisk::Write)?;
             let p: ManageRoutesParams = parse(args)?;
             if p.device_id.is_empty() {
-                return Err(AppError::Validation("deviceId must not be empty".to_string()));
+                return Err(AppError::Validation(
+                    "deviceId must not be empty".to_string(),
+                ));
             }
             let enable = match p.action.as_str() {
                 "enable" => true,
@@ -429,13 +610,13 @@ async fn call_tool(
             let data = match p.operation.as_str() {
                 "get" => tailscale.api.get_acl().await?,
                 "update" => {
-                    let policy = p
-                        .policy
-                        .as_deref()
-                        .filter(|s| !s.is_empty())
-                        .ok_or_else(|| {
-                            AppError::Validation("policy is required for update".to_string())
-                        })?;
+                    let policy =
+                        p.policy
+                            .as_deref()
+                            .filter(|s| !s.is_empty())
+                            .ok_or_else(|| {
+                                AppError::Validation("policy is required for update".to_string())
+                            })?;
                     tailscale.api.update_acl(policy.to_string()).await?
                 }
                 "test_access" => json!({ "message": "test_access is not implemented" }),
@@ -672,7 +853,9 @@ async fn call_tool(
             require_risk(config, ToolRisk::Read)?;
             let p: GetDeviceParams = parse(args)?;
             if p.device_id.is_empty() {
-                return Err(AppError::Validation("deviceId must not be empty".to_string()));
+                return Err(AppError::Validation(
+                    "deviceId must not be empty".to_string(),
+                ));
             }
             let data = tailscale.api.get_device(&p.device_id).await?;
             Ok(json!({ "data": data }))
@@ -686,83 +869,80 @@ async fn call_tool(
             };
             require_risk(config, required)?;
             if p.device_id.is_empty() {
-                return Err(AppError::Validation("deviceId must not be empty".to_string()));
+                return Err(AppError::Validation(
+                    "deviceId must not be empty".to_string(),
+                ));
             }
-            let data = match p.operation.as_str() {
-                "set_name" => {
-                    let name = p
-                        .name
-                        .as_deref()
-                        .filter(|s| !s.is_empty())
-                        .ok_or_else(|| {
-                            AppError::Validation("name is required".to_string())
+            let data =
+                match p.operation.as_str() {
+                    "set_name" => {
+                        let name =
+                            p.name.as_deref().filter(|s| !s.is_empty()).ok_or_else(|| {
+                                AppError::Validation("name is required".to_string())
+                            })?;
+                        tailscale.api.set_device_name(&p.device_id, name).await?
+                    }
+                    "set_ip" => {
+                        let ip =
+                            p.ipv4.as_deref().filter(|s| !s.is_empty()).ok_or_else(|| {
+                                AppError::Validation("ipv4 is required".to_string())
+                            })?;
+                        tailscale.api.set_device_ip(&p.device_id, ip).await?
+                    }
+                    "set_key_expiry" => {
+                        let disabled = p.key_expiry_disabled.ok_or_else(|| {
+                            AppError::Validation("keyExpiryDisabled is required".to_string())
                         })?;
-                    tailscale.api.set_device_name(&p.device_id, name).await?
-                }
-                "set_ip" => {
-                    let ip = p
-                        .ipv4
-                        .as_deref()
-                        .filter(|s| !s.is_empty())
-                        .ok_or_else(|| {
-                            AppError::Validation("ipv4 is required".to_string())
-                        })?;
-                    tailscale.api.set_device_ip(&p.device_id, ip).await?
-                }
-                "set_key_expiry" => {
-                    let disabled = p.key_expiry_disabled.ok_or_else(|| {
-                        AppError::Validation("keyExpiryDisabled is required".to_string())
-                    })?;
-                    tailscale
-                        .api
-                        .set_device_key_expiry_disabled(&p.device_id, disabled)
-                        .await?
-                }
-                "get_posture_attributes" => {
-                    tailscale
-                        .api
-                        .get_device_posture_attributes(&p.device_id)
-                        .await?
-                }
-                "set_posture_attribute" => {
-                    let key = p
-                        .attribute_key
-                        .as_deref()
-                        .filter(|s| !s.is_empty())
-                        .ok_or_else(|| {
+                        tailscale
+                            .api
+                            .set_device_key_expiry_disabled(&p.device_id, disabled)
+                            .await?
+                    }
+                    "get_posture_attributes" => {
+                        tailscale
+                            .api
+                            .get_device_posture_attributes(&p.device_id)
+                            .await?
+                    }
+                    "set_posture_attribute" => {
+                        let key = p
+                            .attribute_key
+                            .as_deref()
+                            .filter(|s| !s.is_empty())
+                            .ok_or_else(|| {
+                                AppError::Validation(
+                                    "attributeKey and attributeValue are required".to_string(),
+                                )
+                            })?;
+                        let val = p.attribute_value.ok_or_else(|| {
                             AppError::Validation(
                                 "attributeKey and attributeValue are required".to_string(),
                             )
                         })?;
-                    let val = p.attribute_value.ok_or_else(|| {
-                        AppError::Validation(
-                            "attributeKey and attributeValue are required".to_string(),
-                        )
-                    })?;
-                    tailscale
-                        .api
-                        .set_device_posture_attribute(&p.device_id, key, val)
-                        .await?
-                }
-                "delete_posture_attribute" => {
-                    let key = p
-                        .attribute_key
-                        .as_deref()
-                        .filter(|s| !s.is_empty())
-                        .ok_or_else(|| {
-                            AppError::Validation("attributeKey is required".to_string())
-                        })?;
-                    tailscale
-                        .api
-                        .delete_device_posture_attribute(&p.device_id, key)
-                        .await?
-                }
-                other => {
-                    return Err(AppError::Validation(format!(
-                        "Invalid device config operation '{other}'"
-                    )));
-                }
-            };
+                        tailscale
+                            .api
+                            .set_device_posture_attribute(&p.device_id, key, val)
+                            .await?
+                    }
+                    "delete_posture_attribute" => {
+                        let key = p
+                            .attribute_key
+                            .as_deref()
+                            .filter(|s| !s.is_empty())
+                            .ok_or_else(|| {
+                                AppError::Validation("attributeKey is required".to_string())
+                            })?;
+                        tailscale
+                            .api
+                            .delete_device_posture_attribute(&p.device_id, key)
+                            .await?
+                    }
+                    other => {
+                        return Err(AppError::Validation(format!(
+                            "Invalid device config operation '{other}'"
+                        )));
+                    }
+                };
             let payload = if data.is_null() {
                 json!({ "message": "Device configuration updated" })
             } else {
@@ -817,13 +997,9 @@ async fn call_tool(
                 }
                 "update_role" => {
                     let uid = require_str(p.user_id.as_deref(), "userId")?;
-                    let role = p
-                        .role
-                        .as_deref()
-                        .filter(|s| !s.is_empty())
-                        .ok_or_else(|| {
-                            AppError::Validation("userId and role are required".to_string())
-                        })?;
+                    let role = p.role.as_deref().filter(|s| !s.is_empty()).ok_or_else(|| {
+                        AppError::Validation("userId and role are required".to_string())
+                    })?;
                     tailscale.api.update_user_role(uid, role).await?
                 }
                 other => {
@@ -921,11 +1097,15 @@ async fn call_tool(
             require_risk(config, required)?;
             let data = match p.operation.as_str() {
                 "audit_logs" => {
-                    let start = p.start.as_deref().filter(|s| !s.is_empty()).ok_or_else(|| {
-                        AppError::Validation(
-                            "start and end RFC3339 timestamps are required".to_string(),
-                        )
-                    })?;
+                    let start = p
+                        .start
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .ok_or_else(|| {
+                            AppError::Validation(
+                                "start and end RFC3339 timestamps are required".to_string(),
+                            )
+                        })?;
                     let end = p.end.as_deref().filter(|s| !s.is_empty()).ok_or_else(|| {
                         AppError::Validation(
                             "start and end RFC3339 timestamps are required".to_string(),
@@ -944,11 +1124,15 @@ async fn call_tool(
                         .await?
                 }
                 "network_logs" => {
-                    let start = p.start.as_deref().filter(|s| !s.is_empty()).ok_or_else(|| {
-                        AppError::Validation(
-                            "start and end RFC3339 timestamps are required".to_string(),
-                        )
-                    })?;
+                    let start = p
+                        .start
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .ok_or_else(|| {
+                            AppError::Validation(
+                                "start and end RFC3339 timestamps are required".to_string(),
+                            )
+                        })?;
                     let end = p.end.as_deref().filter(|s| !s.is_empty()).ok_or_else(|| {
                         AppError::Validation(
                             "start and end RFC3339 timestamps are required".to_string(),
@@ -1033,9 +1217,7 @@ async fn call_tool(
                         .device_id
                         .as_deref()
                         .filter(|s| !s.is_empty())
-                        .ok_or_else(|| {
-                            AppError::Validation("deviceId is required".to_string())
-                        })?;
+                        .ok_or_else(|| AppError::Validation("deviceId is required".to_string()))?;
                     tailscale.api.list_device_invites(id).await?
                 }
                 "create_device" => {
@@ -1043,9 +1225,7 @@ async fn call_tool(
                         .device_id
                         .as_deref()
                         .filter(|s| !s.is_empty())
-                        .ok_or_else(|| {
-                            AppError::Validation("deviceId is required".to_string())
-                        })?;
+                        .ok_or_else(|| AppError::Validation("deviceId is required".to_string()))?;
                     tailscale
                         .api
                         .create_device_invite(id, p.config.unwrap_or_else(|| json!({})))
@@ -1056,9 +1236,7 @@ async fn call_tool(
                         .invite_id
                         .as_deref()
                         .filter(|s| !s.is_empty())
-                        .ok_or_else(|| {
-                            AppError::Validation("inviteId is required".to_string())
-                        })?;
+                        .ok_or_else(|| AppError::Validation("inviteId is required".to_string()))?;
                     tailscale.api.delete_device_invite(id).await?
                 }
                 "list_user" => tailscale.api.list_user_invites().await?,
@@ -1073,9 +1251,7 @@ async fn call_tool(
                         .invite_id
                         .as_deref()
                         .filter(|s| !s.is_empty())
-                        .ok_or_else(|| {
-                            AppError::Validation("inviteId is required".to_string())
-                        })?;
+                        .ok_or_else(|| AppError::Validation("inviteId is required".to_string()))?;
                     tailscale.api.delete_user_invite(id).await?
                 }
                 other => {
@@ -1125,7 +1301,10 @@ async fn call_tool(
                 "list_devices" => {
                     tailscale
                         .api
-                        .list_service_devices(require_str(p.service_name.as_deref(), "serviceName")?)
+                        .list_service_devices(require_str(
+                            p.service_name.as_deref(),
+                            "serviceName",
+                        )?)
                         .await?
                 }
                 "approve_device" => {
@@ -1292,7 +1471,10 @@ async fn handle_one(env: &Env, item: Value) -> Option<Value> {
         "tools/list" => Ok(json!({ "tools": tools_list() })),
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-            let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let args = params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
             match build_service(env) {
                 Ok((config, service)) => match call_tool(&config, &service, name, args).await {
                     Ok(val) => {

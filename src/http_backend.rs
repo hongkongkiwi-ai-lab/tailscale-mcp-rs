@@ -63,7 +63,11 @@ impl HttpBackend for ReqwestBackend {
         let headers = resp
             .headers()
             .iter()
-            .filter_map(|(k, v)| v.to_str().ok().map(|val| (k.as_str().to_string(), val.to_string())))
+            .filter_map(|(k, v)| {
+                v.to_str()
+                    .ok()
+                    .map(|val| (k.as_str().to_string(), val.to_string()))
+            })
             .collect();
         let body = resp.bytes().await.map_err(|e| e.to_string())?.to_vec();
         Ok(HttpResponse {
