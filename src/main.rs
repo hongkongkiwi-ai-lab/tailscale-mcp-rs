@@ -45,6 +45,7 @@ async fn main() {
             std::process::exit(1);
         }
     };
+    config.proxy.emit_warnings();
 
     // Always log to stderr so stdout remains clean for stdio JSON-RPC frames and CLI JSON output
     let filter = EnvFilter::try_new(&config.log_level).unwrap_or_else(|_| EnvFilter::new("info"));

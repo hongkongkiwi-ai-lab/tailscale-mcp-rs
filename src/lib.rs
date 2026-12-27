@@ -4,6 +4,7 @@ pub mod config;
 pub mod error;
 pub mod http_backend;
 pub mod mcp;
+pub mod proxy;
 pub mod security;
 pub mod tailscale;
 #[cfg(feature = "native")]

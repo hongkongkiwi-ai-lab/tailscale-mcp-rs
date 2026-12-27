@@ -1,4 +1,6 @@
 use std::sync::Arc;
+#[cfg(feature = "native")]
+use std::time::Duration;
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::{Value, json};
@@ -9,6 +11,8 @@ use crate::error::AppError;
 #[cfg(feature = "native")]
 use crate::http_backend::ReqwestBackend;
 use crate::http_backend::{HttpBackend, HttpRequest};
+#[cfg(feature = "native")]
+use crate::proxy::apply_proxy_to_client_builder;
 use crate::tailscale::oauth::OAuthTokenProvider;
 
 #[allow(clippy::upper_case_acronyms)]
@@ -54,10 +58,14 @@ pub struct TailscaleApiClient {
 impl TailscaleApiClient {
     #[cfg(feature = "native")]
     pub fn new(config: Arc<AppConfig>) -> Self {
-        let client = reqwest::Client::builder()
+        let builder = reqwest::Client::builder()
             .user_agent(concat!("tailscale-mcp-rust/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .expect("reqwest client");
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(30))
+            .redirect(reqwest::redirect::Policy::none());
+        let builder = apply_proxy_to_client_builder(builder, &config.proxy)
+            .expect("validated proxy configuration");
+        let client = builder.build().expect("reqwest client");
         Self::with_backend(config, Arc::new(ReqwestBackend::new(client)))
     }
 

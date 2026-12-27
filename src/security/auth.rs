@@ -7,6 +7,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
 use subtle::ConstantTimeEq;
+use url::Url;
 
 #[derive(Debug, Clone)]
 pub struct HttpAuthState {
@@ -75,6 +76,29 @@ pub fn is_allowed_host(host_header: Option<&str>, extra_hosts: &[String]) -> boo
         .any(|allowed| normalize_allowed_host(allowed) == host)
 }
 
+/// Check if an incoming `Origin` header is permitted (prevents cross-origin browser attacks).
+/// Non-browser MCP clients typically omit `Origin`; when absent, requests are allowed.
+/// When present, the origin must be a valid `http`/`https` URL whose host is loopback or in `extra_hosts`.
+pub fn is_allowed_origin(origin_header: Option<&str>, extra_hosts: &[String]) -> bool {
+    let Some(raw) = origin_header else {
+        return true;
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("null") {
+        return false;
+    }
+    let Ok(parsed) = Url::parse(trimmed) else {
+        return false;
+    };
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return false;
+    }
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    is_allowed_host(Some(host), extra_hosts)
+}
+
 pub async fn http_auth_middleware(
     state: Arc<HttpAuthState>,
     req: Request<Body>,
@@ -91,6 +115,17 @@ pub async fn http_auth_middleware(
             axum::Json(json!({ "error": "Forbidden host header" })),
         )
             .into_response();
+    }
+
+    if let Some(origin_val) = req.headers().get(header::ORIGIN) {
+        let origin_str = origin_val.to_str().ok();
+        if origin_str.is_none() || !is_allowed_origin(origin_str, &state.extra_allowed_hosts) {
+            return (
+                StatusCode::FORBIDDEN,
+                axum::Json(json!({ "error": "Forbidden origin header" })),
+            )
+                .into_response();
+        }
     }
 
     let auth_header = req

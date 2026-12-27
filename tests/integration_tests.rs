@@ -9,15 +9,19 @@ use wiremock::matchers::{header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use tailscale_mcp_rust::config::{AppConfig, CliArgs, ToolRisk, TransportMode};
+use tailscale_mcp_rust::mcp::server::TailscaleMcpServer;
+use tailscale_mcp_rust::proxy::{ProxyConfig, redact_proxy_url};
 use tailscale_mcp_rust::security::auth::{
-    is_allowed_host, normalize_allowed_host, normalize_host_header, validate_bearer_token,
+    is_allowed_host, is_allowed_origin, normalize_allowed_host, normalize_host_header,
+    validate_bearer_token,
 };
 use tailscale_mcp_rust::security::rate_limit::RateLimiter;
 use tailscale_mcp_rust::security::redaction::redact;
 use tailscale_mcp_rust::security::scopes::require_risk;
 use tailscale_mcp_rust::tailscale::service::TailscaleService;
 use tailscale_mcp_rust::tailscale::validation::{
-    is_valid_cidr, is_valid_ip, validate_routes, validate_string_input, validate_target,
+    is_valid_cidr, is_valid_ip, validate_login_server, validate_routes, validate_string_input,
+    validate_target,
 };
 use tailscale_mcp_rust::transport::http::build_http_router;
 
@@ -27,6 +31,8 @@ fn default_args() -> CliArgs {
         http: false,
         host: None,
         port: None,
+        proxy: None,
+        no_proxy: None,
         command: None,
     }
 }
@@ -418,4 +424,198 @@ async fn api_client_extended_endpoints_work() {
 
     let services = ts.api.list_services().await.unwrap();
     assert!(services["vipServices"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn origin_validation_allows_loopback_and_rejects_foreign() {
+    assert!(is_allowed_origin(None, &[]));
+    assert!(is_allowed_origin(Some("http://localhost:3000"), &[]));
+    assert!(is_allowed_origin(Some("https://localhost"), &[]));
+    assert!(is_allowed_origin(Some("http://127.0.0.1:8080"), &[]));
+    assert!(is_allowed_origin(Some("http://[::1]:3000"), &[]));
+    assert!(is_allowed_origin(Some("http://sub.localhost:3000"), &[]));
+    assert!(!is_allowed_origin(Some("https://evil.example.com"), &[]));
+    assert!(!is_allowed_origin(Some("null"), &[]));
+    assert!(!is_allowed_origin(Some(""), &[]));
+    assert!(!is_allowed_origin(Some("ftp://localhost:3000"), &[]));
+    assert!(is_allowed_origin(
+        Some("https://mcp.internal:3000"),
+        &["mcp.internal".to_string()]
+    ));
+}
+
+#[tokio::test]
+async fn http_router_rejects_foreign_origin_header() {
+    let token = "0123456789abcdef0123456789abcdef";
+    let mut args = default_args();
+    args.http = true;
+    let cfg = Arc::new(
+        AppConfig::from_pairs(
+            &kv(&[
+                ("TAILSCALE_API_KEY", "tskey-api-test"),
+                ("MCP_HTTP_BEARER_TOKEN", token),
+            ]),
+            &args,
+        )
+        .unwrap(),
+    );
+    let app = build_http_router(cfg).unwrap();
+
+    // Foreign Origin is rejected with 403 even with valid Host and Bearer token
+    let bad_origin = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header("Host", "localhost:3000")
+                .header("Origin", "https://evil.example.com")
+                .header("Authorization", format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_origin.status(), StatusCode::FORBIDDEN);
+
+    // Null Origin is rejected with 403
+    let null_origin = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header("Host", "localhost:3000")
+                .header("Origin", "null")
+                .header("Authorization", format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(null_origin.status(), StatusCode::FORBIDDEN);
+}
+
+#[test]
+fn validation_rejects_control_chars_and_validates_login_server() {
+    assert!(validate_string_input("ok-host", "hostname").is_ok());
+    assert!(validate_string_input("bad\nhost", "hostname").is_err());
+    assert!(validate_string_input("bad\rhost", "hostname").is_err());
+    assert!(validate_string_input("bad\0host", "hostname").is_err());
+    assert!(validate_string_input("bad\x1bhost", "hostname").is_err());
+    assert!(validate_target("host\nname").is_err());
+
+    assert!(validate_login_server("https://headscale.example.com").is_ok());
+    assert!(validate_login_server("http://localhost:8080").is_ok());
+    assert!(validate_login_server("http://127.0.0.1:8080").is_ok());
+    assert!(validate_login_server("http://[::1]:8080").is_ok());
+    assert!(validate_login_server("http://headscale.example.com").is_err());
+    assert!(validate_login_server("ftp://headscale.example.com").is_err());
+    assert!(validate_login_server("https://headscale.example.com\n").is_err());
+}
+
+#[test]
+fn proxy_resolution_redaction_and_warnings() {
+    assert_eq!(
+        redact_proxy_url("http://alice:secret@proxy.internal:8080/path"),
+        "http://***:***@proxy.internal:8080/path"
+    );
+    assert_eq!(
+        redact_proxy_url("socks5://token@proxy.internal:1080"),
+        "socks5://***@proxy.internal:1080"
+    );
+    assert_eq!(
+        redact_proxy_url("http://proxy.internal:8080"),
+        "http://proxy.internal:8080"
+    );
+
+    // Precedence: MCP_PROXY > HTTPS_PROXY > HTTP_PROXY > ALL_PROXY > SOCKS_PROXY
+    let env = kv(&[
+        ("SOCKS_PROXY", "socks5://127.0.0.1:1080"),
+        ("ALL_PROXY", "http://127.0.0.1:8001"),
+        ("HTTP_PROXY", "http://127.0.0.1:8002"),
+        ("HTTPS_PROXY", "http://127.0.0.1:8003"),
+        ("MCP_PROXY", "http://127.0.0.1:8004"),
+    ]);
+    let cfg = ProxyConfig::from_pairs_and_cli(&env, None, None);
+    assert_eq!(cfg.proxy_url.as_deref(), Some("http://127.0.0.1:8004"));
+    assert!(cfg.warnings.is_empty());
+
+    // CLI override emits redacted warnings; MCP_PROXY_INSECURE emits warning
+    let env2 = kv(&[
+        ("HTTPS_PROXY", "http://envuser:envpass@env.proxy:8080"),
+        ("NO_PROXY", "localhost,127.0.0.1"),
+        ("MCP_PROXY_INSECURE", "1"),
+    ]);
+    let cfg2 = ProxyConfig::from_pairs_and_cli(
+        &env2,
+        Some("http://cliuser:clipass@cli.proxy:9090"),
+        Some(".internal"),
+    );
+    assert_eq!(
+        cfg2.proxy_url.as_deref(),
+        Some("http://cliuser:clipass@cli.proxy:9090")
+    );
+    assert_eq!(cfg2.no_proxy.as_deref(), Some(".internal"));
+    assert!(cfg2.insecure);
+    assert_eq!(cfg2.warnings.len(), 3);
+    assert!(!cfg2.warnings[0].contains("clipass"));
+    assert!(!cfg2.warnings[0].contains("envpass"));
+    assert!(cfg2.warnings[2].contains("MCP_PROXY_INSECURE"));
+
+    // Invalid proxy URL is rejected during config validation
+    let mut args = default_args();
+    args.proxy = Some("://not-a-valid-proxy".to_string());
+    let err =
+        AppConfig::from_pairs(&kv(&[("TAILSCALE_API_KEY", "tskey-api-test")]), &args).unwrap_err();
+    assert!(err.to_string().contains("Invalid proxy URL"));
+}
+
+#[test]
+fn all_mcp_tools_have_complete_annotations() {
+    let cfg = Arc::new(
+        AppConfig::from_pairs(
+            &kv(&[("TAILSCALE_API_KEY", "tskey-api-test")]),
+            &default_args(),
+        )
+        .unwrap(),
+    );
+    let server = TailscaleMcpServer::new(cfg);
+    let tools = server.list_tool_definitions();
+    assert_eq!(tools.len(), 28);
+    for tool in &tools {
+        let ann = tool
+            .annotations
+            .as_ref()
+            .unwrap_or_else(|| panic!("tool {} missing annotations", tool.name));
+        assert!(
+            ann.read_only_hint.is_some(),
+            "tool {} missing read_only_hint",
+            tool.name
+        );
+        assert!(
+            ann.destructive_hint.is_some(),
+            "tool {} missing destructive_hint",
+            tool.name
+        );
+        assert!(
+            ann.idempotent_hint.is_some(),
+            "tool {} missing idempotent_hint",
+            tool.name
+        );
+        assert!(
+            ann.open_world_hint.is_some(),
+            "tool {} missing open_world_hint",
+            tool.name
+        );
+    }
+    let acl = tools.iter().find(|t| t.name == "manage_acl").unwrap();
+    assert_eq!(
+        acl.annotations.as_ref().unwrap().destructive_hint,
+        Some(true)
+    );
+    let list = tools.iter().find(|t| t.name == "list_devices").unwrap();
+    assert_eq!(
+        list.annotations.as_ref().unwrap().read_only_hint,
+        Some(true)
+    );
 }
