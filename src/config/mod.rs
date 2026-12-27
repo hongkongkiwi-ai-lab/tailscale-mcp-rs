@@ -43,10 +43,10 @@ impl ToolRisk {
 #[command(
     name = "tailscale-mcp-rust",
     version,
-    about = "Pure-Rust Model Context Protocol (MCP) server for Tailscale"
+    about = "Pure-Rust Tailscale MCP server (stdio & Streamable HTTP) and full CLI"
 )]
 pub struct CliArgs {
-    /// Run over stdio transport (default)
+    /// Run over stdio transport (default when no subcommand is given)
     #[arg(long, conflicts_with = "http")]
     pub stdio: bool,
 
@@ -61,6 +61,10 @@ pub struct CliArgs {
     /// Bind port for HTTP transport (overrides MCP_HTTP_PORT)
     #[arg(long)]
     pub port: Option<u16>,
+
+    /// Optional CLI subcommand (omit to run MCP server)
+    #[command(subcommand)]
+    pub command: Option<crate::cli::Command>,
 }
 
 #[derive(Debug, Clone)]

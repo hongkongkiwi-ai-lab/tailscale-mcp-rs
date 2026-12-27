@@ -27,6 +27,7 @@ fn default_args() -> CliArgs {
         http: false,
         host: None,
         port: None,
+        command: None,
     }
 }
 
@@ -308,4 +309,113 @@ async fn http_router_health_and_auth_middleware() {
         .await
         .unwrap();
     assert_eq!(unauth_resp.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[test]
+fn cli_subcommands_parse_correctly() {
+    use clap::Parser;
+    use tailscale_mcp_rust::cli::{Command, DevicesCmd, DnsCmd, UsersCmd};
+
+    let args = CliArgs::try_parse_from(["tailscale-mcp-rust"]).unwrap();
+    assert!(args.command.is_none());
+    assert!(!args.http);
+
+    let args = CliArgs::try_parse_from(["tailscale-mcp-rust", "serve", "--http", "--port", "4000"])
+        .unwrap();
+    assert!(matches!(
+        args.command,
+        Some(Command::Serve {
+            http: true,
+            port: Some(4000),
+            ..
+        })
+    ));
+
+    let args = CliArgs::try_parse_from(["tailscale-mcp-rust", "diagnose"]).unwrap();
+    assert!(matches!(args.command, Some(Command::Diagnose)));
+
+    let args = CliArgs::try_parse_from(["tailscale-mcp-rust", "devices", "list"]).unwrap();
+    assert!(matches!(
+        args.command,
+        Some(Command::Devices {
+            action: DevicesCmd::List { .. }
+        })
+    ));
+
+    let args = CliArgs::try_parse_from(["tailscale-mcp-rust", "users", "list"]).unwrap();
+    assert!(matches!(
+        args.command,
+        Some(Command::Users {
+            action: UsersCmd::List { .. }
+        })
+    ));
+
+    let args = CliArgs::try_parse_from(["tailscale-mcp-rust", "dns", "split-dns"]).unwrap();
+    assert!(matches!(
+        args.command,
+        Some(Command::Dns {
+            action: DnsCmd::SplitDns
+        })
+    ));
+}
+
+#[tokio::test]
+async fn api_client_extended_endpoints_work() {
+    let mock_server = MockServer::start().await;
+
+    Mock::given(method("GET"))
+        .and(path("/api/v2/tailnet/-/users"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "users": [{ "id": "u-1", "loginName": "alice@example.com", "role": "owner" }]
+        })))
+        .mount(&mock_server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/api/v2/tailnet/-/contacts"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "account": { "email": "admin@example.com" }
+        })))
+        .mount(&mock_server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/api/v2/tailnet/-/dns/split-dns"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "corp.internal": ["10.0.0.53"]
+        })))
+        .mount(&mock_server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/api/v2/tailnet/-/services"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "vipServices": []
+        })))
+        .mount(&mock_server)
+        .await;
+
+    let cfg = Arc::new(
+        AppConfig::from_pairs(
+            &kv(&[
+                ("TAILSCALE_API_KEY", "tskey-api-test"),
+                ("TAILSCALE_API_BASE_URL", &mock_server.uri()),
+            ]),
+            &default_args(),
+        )
+        .unwrap(),
+    );
+    let ts = TailscaleService::new(cfg);
+
+    let users = ts.api.list_users(None, None).await.unwrap();
+    assert_eq!(users["users"][0]["id"], "u-1");
+
+    let contacts = ts.api.get_contacts().await.unwrap();
+    assert_eq!(contacts["account"]["email"], "admin@example.com");
+
+    let split_dns = ts.api.get_split_dns().await.unwrap();
+    assert_eq!(split_dns["corp.internal"][0], "10.0.0.53");
+
+    let services = ts.api.list_services().await.unwrap();
+    assert!(services["vipServices"].as_array().unwrap().is_empty());
 }

@@ -227,7 +227,7 @@ impl TailscaleApiClient {
             Method::POST,
             &path,
             None,
-            Some((acl_config, "application/hujson")),
+            Some((acl_config.to_string(), "application/hujson")),
             None,
         )
         .await
@@ -239,7 +239,7 @@ impl TailscaleApiClient {
             Method::POST,
             &path,
             None,
-            Some((acl_config, "application/hujson")),
+            Some((acl_config.to_string(), "application/hujson")),
             None,
         )
         .await
@@ -356,5 +356,460 @@ impl TailscaleApiClient {
             encode_segment(webhook_id)
         );
         self.request(Method::POST, &path, None, None, None).await
+    }
+
+    pub async fn get_webhook(&self, webhook_id: &str) -> Result<Value, AppError> {
+        let path = format!("/webhooks/{}", encode_segment(webhook_id));
+        self.request(Method::GET, &path, None, None, None).await
+    }
+
+    pub async fn update_webhook(&self, webhook_id: &str, config: Value) -> Result<Value, AppError> {
+        let path = format!("/webhooks/{}", encode_segment(webhook_id));
+        self.request(Method::PATCH, &path, Some(config), None, None)
+            .await
+    }
+
+    pub async fn rotate_webhook_secret(&self, webhook_id: &str) -> Result<Value, AppError> {
+        let path = format!("/webhooks/{}/rotate", encode_segment(webhook_id));
+        self.request(Method::POST, &path, None, None, None).await
+    }
+
+    // --- Extended Device Operations ---
+
+    pub async fn set_device_name(&self, device_id: &str, name: &str) -> Result<Value, AppError> {
+        let path = format!("/device/{}/name", encode_segment(device_id));
+        self.request(
+            Method::POST,
+            &path,
+            Some(json!({ "name": name })),
+            None,
+            None,
+        )
+        .await
+    }
+
+    pub async fn set_device_ip(&self, device_id: &str, ipv4: &str) -> Result<Value, AppError> {
+        let path = format!("/device/{}/ip", encode_segment(device_id));
+        self.request(
+            Method::POST,
+            &path,
+            Some(json!({ "ipv4": ipv4 })),
+            None,
+            None,
+        )
+        .await
+    }
+
+    pub async fn set_device_key_expiry_disabled(
+        &self,
+        device_id: &str,
+        disabled: bool,
+    ) -> Result<Value, AppError> {
+        let path = format!("/device/{}/key", encode_segment(device_id));
+        self.request(
+            Method::POST,
+            &path,
+            Some(json!({ "keyExpiryDisabled": disabled })),
+            None,
+            None,
+        )
+        .await
+    }
+
+    pub async fn get_device_posture_attributes(&self, device_id: &str) -> Result<Value, AppError> {
+        let path = format!("/device/{}/attributes", encode_segment(device_id));
+        self.request(Method::GET, &path, None, None, None).await
+    }
+
+    pub async fn set_device_posture_attribute(
+        &self,
+        device_id: &str,
+        attribute_key: &str,
+        value: Value,
+    ) -> Result<Value, AppError> {
+        let path = format!(
+            "/device/{}/attributes/{}",
+            encode_segment(device_id),
+            encode_segment(attribute_key)
+        );
+        self.request(
+            Method::POST,
+            &path,
+            Some(json!({ "value": value })),
+            None,
+            None,
+        )
+        .await
+    }
+
+    pub async fn delete_device_posture_attribute(
+        &self,
+        device_id: &str,
+        attribute_key: &str,
+    ) -> Result<Value, AppError> {
+        let path = format!(
+            "/device/{}/attributes/{}",
+            encode_segment(device_id),
+            encode_segment(attribute_key)
+        );
+        self.request(Method::DELETE, &path, None, None, None).await
+    }
+
+    // --- Extended Auth Keys ---
+
+    pub async fn get_auth_key(&self, key_id: &str) -> Result<Value, AppError> {
+        let path = format!(
+            "/tailnet/{}/keys/{}",
+            self.tailnet(),
+            encode_segment(key_id)
+        );
+        self.request(Method::GET, &path, None, None, None).await
+    }
+
+    // --- Extended ACL / Policy ---
+
+    pub async fn preview_acl(
+        &self,
+        preview_type: &str,
+        preview_for: &str,
+        acl_config: &str,
+    ) -> Result<Value, AppError> {
+        let path = format!(
+            "/tailnet/{}/acl/preview?type={}&previewFor={}",
+            self.tailnet(),
+            encode_segment(preview_type),
+            encode_segment(preview_for)
+        );
+        self.request(
+            Method::POST,
+            &path,
+            None,
+            Some((acl_config.to_string(), "application/hujson")),
+            None,
+        )
+        .await
+    }
+
+    // --- Extended DNS (Split DNS & Full Configuration) ---
+
+    pub async fn get_split_dns(&self) -> Result<Value, AppError> {
+        let path = format!("/tailnet/{}/dns/split-dns", self.tailnet());
+        self.request(Method::GET, &path, None, None, None).await
+    }
+
+    pub async fn set_split_dns(&self, split_dns: Value) -> Result<Value, AppError> {
+        let path = format!("/tailnet/{}/dns/split-dns", self.tailnet());
+        self.request(Method::PUT, &path, Some(split_dns), None, None)
+            .await
+    }
+
+    pub async fn patch_split_dns(&self, split_dns: Value) -> Result<Value, AppError> {
+        let path = format!("/tailnet/{}/dns/split-dns", self.tailnet());
+        self.request(Method::PATCH, &path, Some(split_dns), None, None)
+            .await
+    }
+
+    pub async fn get_dns_configuration(&self) -> Result<Value, AppError> {
+        let path = format!("/tailnet/{}/dns/configuration", self.tailnet());
+        self.request(Method::GET, &path, None, None, None).await
+    }
+
+    pub async fn set_dns_configuration(&self, config: Value) -> Result<Value, AppError> {
+        let path = format!("/tailnet/{}/dns/configuration", self.tailnet());
+        self.request(Method::POST, &path, Some(config), None, None)
+            .await
+    }
+
+    // --- Users ---
+
+    pub async fn list_users(
+        &self,
+        user_type: Option<&str>,
+        role: Option<&str>,
+    ) -> Result<Value, AppError> {
+        let mut params = Vec::new();
+        if let Some(t) = user_type
+            && !t.is_empty()
+        {
+            params.push(format!("type={}", encode_segment(t)));
+        }
+        if let Some(r) = role
+            && !r.is_empty()
+        {
+            params.push(format!("role={}", encode_segment(r)));
+        }
+        let query = if params.is_empty() {
+            String::new()
+        } else {
+            format!("?{}", params.join("&"))
+        };
+        let path = format!("/tailnet/{}/users{query}", self.tailnet());
+        self.request(Method::GET, &path, None, None, None).await
+    }
+
+    pub async fn get_user(&self, user_id: &str) -> Result<Value, AppError> {
+        let path = format!("/users/{}", encode_segment(user_id));
+        self.request(Method::GET, &path, None, None, None).await
+    }
+
+    pub async fn approve_user(&self, user_id: &str) -> Result<Value, AppError> {
+        let path = format!("/users/{}/approve", encode_segment(user_id));
+        self.request(Method::POST, &path, None, None, None).await
+    }
+
+    pub async fn suspend_user(&self, user_id: &str) -> Result<Value, AppError> {
+        let path = format!("/users/{}/suspend", encode_segment(user_id));
+        self.request(Method::POST, &path, None, None, None).await
+    }
+
+    pub async fn restore_user(&self, user_id: &str) -> Result<Value, AppError> {
+        let path = format!("/users/{}/restore", encode_segment(user_id));
+        self.request(Method::POST, &path, None, None, None).await
+    }
+
+    pub async fn delete_user(&self, user_id: &str) -> Result<Value, AppError> {
+        let path = format!("/users/{}/delete", encode_segment(user_id));
+        self.request(Method::POST, &path, None, None, None).await
+    }
+
+    pub async fn update_user_role(&self, user_id: &str, role: &str) -> Result<Value, AppError> {
+        let path = format!("/users/{}/role", encode_segment(user_id));
+        self.request(
+            Method::POST,
+            &path,
+            Some(json!({ "role": role })),
+            None,
+            None,
+        )
+        .await
+    }
+
+    // --- Contacts ---
+
+    pub async fn get_contacts(&self) -> Result<Value, AppError> {
+        let path = format!("/tailnet/{}/contacts", self.tailnet());
+        self.request(Method::GET, &path, None, None, None).await
+    }
+
+    pub async fn update_contact(&self, contact_type: &str, email: &str) -> Result<Value, AppError> {
+        let path = format!(
+            "/tailnet/{}/contacts/{}",
+            self.tailnet(),
+            encode_segment(contact_type)
+        );
+        self.request(
+            Method::PATCH,
+            &path,
+            Some(json!({ "email": email })),
+            None,
+            None,
+        )
+        .await
+    }
+
+    // --- Logging (Audit & Network Flow Logs + Logstream) ---
+
+    pub async fn get_audit_logs(
+        &self,
+        start: &str,
+        end: &str,
+        actor: Option<&str>,
+        target: Option<&str>,
+        event: Option<&str>,
+        action: Option<&str>,
+    ) -> Result<Value, AppError> {
+        let mut params = vec![
+            format!("start={}", encode_segment(start)),
+            format!("end={}", encode_segment(end)),
+        ];
+        if let Some(v) = actor
+            && !v.is_empty()
+        {
+            params.push(format!("actor={}", encode_segment(v)));
+        }
+        if let Some(v) = target
+            && !v.is_empty()
+        {
+            params.push(format!("target={}", encode_segment(v)));
+        }
+        if let Some(v) = event
+            && !v.is_empty()
+        {
+            params.push(format!("event={}", encode_segment(v)));
+        }
+        if let Some(v) = action
+            && !v.is_empty()
+        {
+            params.push(format!("action={}", encode_segment(v)));
+        }
+        let path = format!(
+            "/tailnet/{}/logging/configuration?{}",
+            self.tailnet(),
+            params.join("&")
+        );
+        self.request(Method::GET, &path, None, None, None).await
+    }
+
+    pub async fn get_network_logs(&self, start: &str, end: &str) -> Result<Value, AppError> {
+        let path = format!(
+            "/tailnet/{}/logging/network?start={}&end={}",
+            self.tailnet(),
+            encode_segment(start),
+            encode_segment(end)
+        );
+        self.request(Method::GET, &path, None, None, None).await
+    }
+
+    pub async fn get_logstream_status(&self, log_type: &str) -> Result<Value, AppError> {
+        let path = format!(
+            "/tailnet/{}/logging/{}/stream/status",
+            self.tailnet(),
+            encode_segment(log_type)
+        );
+        self.request(Method::GET, &path, None, None, None).await
+    }
+
+    pub async fn get_logstream_config(&self, log_type: &str) -> Result<Value, AppError> {
+        let path = format!(
+            "/tailnet/{}/logging/{}/stream",
+            self.tailnet(),
+            encode_segment(log_type)
+        );
+        self.request(Method::GET, &path, None, None, None).await
+    }
+
+    // --- Device Posture Integrations ---
+
+    pub async fn list_posture_integrations(&self) -> Result<Value, AppError> {
+        let path = format!("/tailnet/{}/posture/integrations", self.tailnet());
+        self.request(Method::GET, &path, None, None, None).await
+    }
+
+    pub async fn create_posture_integration(&self, config: Value) -> Result<Value, AppError> {
+        let path = format!("/tailnet/{}/posture/integrations", self.tailnet());
+        self.request(Method::POST, &path, Some(config), None, None)
+            .await
+    }
+
+    pub async fn update_posture_integration(
+        &self,
+        integration_id: &str,
+        config: Value,
+    ) -> Result<Value, AppError> {
+        let path = format!("/posture/integrations/{}", encode_segment(integration_id));
+        self.request(Method::PATCH, &path, Some(config), None, None)
+            .await
+    }
+
+    pub async fn delete_posture_integration(
+        &self,
+        integration_id: &str,
+    ) -> Result<Value, AppError> {
+        let path = format!("/posture/integrations/{}", encode_segment(integration_id));
+        self.request(Method::DELETE, &path, None, None, None).await
+    }
+
+    // --- Device & User Invites ---
+
+    pub async fn list_device_invites(&self, device_id: &str) -> Result<Value, AppError> {
+        let path = format!("/device/{}/device-invites", encode_segment(device_id));
+        self.request(Method::GET, &path, None, None, None).await
+    }
+
+    pub async fn create_device_invite(
+        &self,
+        device_id: &str,
+        config: Value,
+    ) -> Result<Value, AppError> {
+        let path = format!("/device/{}/device-invites", encode_segment(device_id));
+        self.request(Method::POST, &path, Some(config), None, None)
+            .await
+    }
+
+    pub async fn delete_device_invite(&self, invite_id: &str) -> Result<Value, AppError> {
+        let path = format!("/device-invites/{}", encode_segment(invite_id));
+        self.request(Method::DELETE, &path, None, None, None).await
+    }
+
+    pub async fn list_user_invites(&self) -> Result<Value, AppError> {
+        let path = format!("/tailnet/{}/user-invites", self.tailnet());
+        self.request(Method::GET, &path, None, None, None).await
+    }
+
+    pub async fn create_user_invite(&self, config: Value) -> Result<Value, AppError> {
+        let path = format!("/tailnet/{}/user-invites", self.tailnet());
+        self.request(Method::POST, &path, Some(config), None, None)
+            .await
+    }
+
+    pub async fn delete_user_invite(&self, invite_id: &str) -> Result<Value, AppError> {
+        let path = format!("/user-invites/{}", encode_segment(invite_id));
+        self.request(Method::DELETE, &path, None, None, None).await
+    }
+
+    // --- Services (Tailscale VIPServices) ---
+
+    pub async fn list_services(&self) -> Result<Value, AppError> {
+        let path = format!("/tailnet/{}/services", self.tailnet());
+        self.request(Method::GET, &path, None, None, None).await
+    }
+
+    pub async fn get_service(&self, service_name: &str) -> Result<Value, AppError> {
+        let path = format!(
+            "/tailnet/{}/services/{}",
+            self.tailnet(),
+            encode_segment(service_name)
+        );
+        self.request(Method::GET, &path, None, None, None).await
+    }
+
+    pub async fn set_service(&self, service_name: &str, config: Value) -> Result<Value, AppError> {
+        let path = format!(
+            "/tailnet/{}/services/{}",
+            self.tailnet(),
+            encode_segment(service_name)
+        );
+        self.request(Method::PUT, &path, Some(config), None, None)
+            .await
+    }
+
+    pub async fn delete_service(&self, service_name: &str) -> Result<Value, AppError> {
+        let path = format!(
+            "/tailnet/{}/services/{}",
+            self.tailnet(),
+            encode_segment(service_name)
+        );
+        self.request(Method::DELETE, &path, None, None, None).await
+    }
+
+    pub async fn list_service_devices(&self, service_name: &str) -> Result<Value, AppError> {
+        let path = format!(
+            "/tailnet/{}/services/{}/devices",
+            self.tailnet(),
+            encode_segment(service_name)
+        );
+        self.request(Method::GET, &path, None, None, None).await
+    }
+
+    pub async fn approve_service_device(
+        &self,
+        service_name: &str,
+        device_id: &str,
+        approved: bool,
+    ) -> Result<Value, AppError> {
+        let path = format!(
+            "/tailnet/{}/services/{}/device/{}/approved",
+            self.tailnet(),
+            encode_segment(service_name),
+            encode_segment(device_id)
+        );
+        self.request(
+            Method::POST,
+            &path,
+            Some(json!({ "approved": approved })),
+            None,
+            None,
+        )
+        .await
     }
 }

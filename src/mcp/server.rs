@@ -232,10 +232,10 @@ impl TailscaleMcpServer {
     // 9. manage_acl
     #[tool(
         name = "manage_acl",
-        description = "Read, validate, or update the tailnet ACL policy."
+        description = "Read, validate, preview, or update the tailnet ACL policy."
     )]
     async fn manage_acl(&self, Parameters(p): Parameters<ManageAclParams>) -> CallToolResult {
-        let required = if p.operation == "get" {
+        let required = if matches!(p.operation.as_str(), "get" | "validate" | "preview") {
             ToolRisk::Read
         } else {
             ToolRisk::Write
@@ -254,8 +254,22 @@ impl TailscaleMcpServer {
             "get" => self.tailscale.api.get_acl().await,
             "update" => self.tailscale.api.update_acl(acl_str(p.acl_config)).await,
             "validate" => self.tailscale.api.validate_acl(acl_str(p.acl_config)).await,
+            "preview" => {
+                let preview_type = p.preview_type.as_deref().unwrap_or("user");
+                match p.preview_for.as_deref() {
+                    Some(target) if !target.is_empty() => {
+                        self.tailscale
+                            .api
+                            .preview_acl(preview_type, target, &acl_str(p.acl_config))
+                            .await
+                    }
+                    _ => Err(AppError::Validation(
+                        "previewFor is required for preview".to_string(),
+                    )),
+                }
+            }
             other => Err(AppError::Validation(format!(
-                "Invalid ACL operation '{other}': expected get, update, or validate"
+                "Invalid ACL operation '{other}': expected get, update, validate, or preview"
             ))),
         };
         match result {
@@ -267,7 +281,7 @@ impl TailscaleMcpServer {
     // 10. manage_dns
     #[tool(
         name = "manage_dns",
-        description = "Read or update Tailscale DNS settings."
+        description = "Read or update Tailscale DNS settings (nameservers, MagicDNS, search paths, split DNS, and full DNS config)."
     )]
     async fn manage_dns(&self, Parameters(p): Parameters<ManageDnsParams>) -> CallToolResult {
         let is_read = p.operation.starts_with("get_");
@@ -297,6 +311,26 @@ impl TailscaleMcpServer {
                 let sp = p.search_paths.unwrap_or_default();
                 self.tailscale.api.set_dns_search_paths(&sp).await
             }
+            "get_split_dns" => self.tailscale.api.get_split_dns().await,
+            "set_split_dns" => {
+                self.tailscale
+                    .api
+                    .set_split_dns(p.split_dns.unwrap_or_else(|| json!({})))
+                    .await
+            }
+            "patch_split_dns" => {
+                self.tailscale
+                    .api
+                    .patch_split_dns(p.split_dns.unwrap_or_else(|| json!({})))
+                    .await
+            }
+            "get_configuration" => self.tailscale.api.get_dns_configuration().await,
+            "set_configuration" => {
+                self.tailscale
+                    .api
+                    .set_dns_configuration(p.config.unwrap_or_else(|| json!({})))
+                    .await
+            }
             other => Err(AppError::Validation(format!(
                 "Invalid DNS operation '{other}'"
             ))),
@@ -317,11 +351,11 @@ impl TailscaleMcpServer {
     // 11. manage_keys
     #[tool(
         name = "manage_keys",
-        description = "List, create, or delete Tailscale auth keys.",
+        description = "List, get, create, or delete Tailscale auth keys.",
         annotations(destructive_hint = true)
     )]
     async fn manage_keys(&self, Parameters(p): Parameters<ManageKeysParams>) -> CallToolResult {
-        let required = if p.operation == "list" {
+        let required = if matches!(p.operation.as_str(), "list" | "get") {
             ToolRisk::Read
         } else {
             ToolRisk::Admin
@@ -331,6 +365,12 @@ impl TailscaleMcpServer {
         }
         let result = match p.operation.as_str() {
             "list" => self.tailscale.api.list_auth_keys().await,
+            "get" => match p.key_id {
+                Some(ref id) if !id.is_empty() => self.tailscale.api.get_auth_key(id).await,
+                _ => Err(AppError::Validation(
+                    "keyId is required for get".to_string(),
+                )),
+            },
             "create" => {
                 self.tailscale
                     .api
@@ -349,7 +389,7 @@ impl TailscaleMcpServer {
                 )),
             },
             other => Err(AppError::Validation(format!(
-                "Invalid key operation '{other}': expected list, create, or delete"
+                "Invalid key operation '{other}': expected list, get, create, or delete"
             ))),
         };
         match result {
@@ -573,13 +613,13 @@ impl TailscaleMcpServer {
     // 17. manage_webhooks
     #[tool(
         name = "manage_webhooks",
-        description = "List, create, test, or delete Tailscale webhooks."
+        description = "List, get, create, update, test, rotate secret, or delete Tailscale webhooks."
     )]
     async fn manage_webhooks(
         &self,
         Parameters(p): Parameters<ManageWebhooksParams>,
     ) -> CallToolResult {
-        let required = if p.operation == "list" {
+        let required = if matches!(p.operation.as_str(), "list" | "get") {
             ToolRisk::Read
         } else {
             ToolRisk::Admin
@@ -589,12 +629,25 @@ impl TailscaleMcpServer {
         }
         let result = match p.operation.as_str() {
             "list" => self.tailscale.api.list_webhooks().await,
+            "get" => match p.webhook_id {
+                Some(ref id) if !id.is_empty() => self.tailscale.api.get_webhook(id).await,
+                _ => Err(AppError::Validation("webhookId is required".to_string())),
+            },
             "create" => {
                 self.tailscale
                     .api
                     .create_webhook(p.config.unwrap_or_else(|| json!({})))
                     .await
             }
+            "update" => match p.webhook_id {
+                Some(ref id) if !id.is_empty() => {
+                    self.tailscale
+                        .api
+                        .update_webhook(id, p.config.unwrap_or_else(|| json!({})))
+                        .await
+                }
+                _ => Err(AppError::Validation("webhookId is required".to_string())),
+            },
             "delete" => match p.webhook_id {
                 Some(ref id) if !id.is_empty() => self.tailscale.api.delete_webhook(id).await,
                 _ => Err(AppError::Validation("webhookId is required".to_string())),
@@ -603,8 +656,14 @@ impl TailscaleMcpServer {
                 Some(ref id) if !id.is_empty() => self.tailscale.api.test_webhook(id).await,
                 _ => Err(AppError::Validation("webhookId is required".to_string())),
             },
+            "rotate_secret" => match p.webhook_id {
+                Some(ref id) if !id.is_empty() => {
+                    self.tailscale.api.rotate_webhook_secret(id).await
+                }
+                _ => Err(AppError::Validation("webhookId is required".to_string())),
+            },
             other => Err(AppError::Validation(format!(
-                "Invalid webhook operation '{other}': expected list, create, delete, or test"
+                "Invalid webhook operation '{other}': expected list, get, create, update, delete, test, or rotate_secret"
             ))),
         };
         match result {
@@ -693,6 +752,517 @@ impl TailscaleMcpServer {
         }
         let message = format!("tailscale-mcp-rust {}", env!("CARGO_PKG_VERSION"));
         json_tool_result(&json!({ "message": message }))
+    }
+
+    // 20. get_device
+    #[tool(
+        name = "get_device",
+        description = "Get full details for a specific Tailscale device by ID.",
+        annotations(read_only_hint = true)
+    )]
+    async fn get_device(&self, Parameters(p): Parameters<GetDeviceParams>) -> CallToolResult {
+        if let Err(e) = self.require(ToolRisk::Read) {
+            return e.to_tool_result();
+        }
+        if p.device_id.is_empty() {
+            return AppError::Validation("deviceId must not be empty".to_string()).to_tool_result();
+        }
+        match self.tailscale.api.get_device(&p.device_id).await {
+            Ok(data) => json_tool_result(&json!({ "data": data })),
+            Err(e) => e.to_tool_result(),
+        }
+    }
+
+    // 21. manage_device_config
+    #[tool(
+        name = "manage_device_config",
+        description = "Rename a device, set its IPv4 address, toggle key expiry, or manage custom device posture attributes."
+    )]
+    async fn manage_device_config(
+        &self,
+        Parameters(p): Parameters<ManageDeviceConfigParams>,
+    ) -> CallToolResult {
+        let required = if p.operation == "get_posture_attributes" {
+            ToolRisk::Read
+        } else {
+            ToolRisk::Write
+        };
+        if let Err(e) = self.require(required) {
+            return e.to_tool_result();
+        }
+        if p.device_id.is_empty() {
+            return AppError::Validation("deviceId must not be empty".to_string()).to_tool_result();
+        }
+        let result = match p.operation.as_str() {
+            "set_name" => match p.name.as_deref() {
+                Some(name) if !name.is_empty() => {
+                    self.tailscale.api.set_device_name(&p.device_id, name).await
+                }
+                _ => Err(AppError::Validation("name is required".to_string())),
+            },
+            "set_ip" => match p.ipv4.as_deref() {
+                Some(ip) if !ip.is_empty() => {
+                    self.tailscale.api.set_device_ip(&p.device_id, ip).await
+                }
+                _ => Err(AppError::Validation("ipv4 is required".to_string())),
+            },
+            "set_key_expiry" => match p.key_expiry_disabled {
+                Some(disabled) => {
+                    self.tailscale
+                        .api
+                        .set_device_key_expiry_disabled(&p.device_id, disabled)
+                        .await
+                }
+                None => Err(AppError::Validation(
+                    "keyExpiryDisabled is required".to_string(),
+                )),
+            },
+            "get_posture_attributes" => {
+                self.tailscale
+                    .api
+                    .get_device_posture_attributes(&p.device_id)
+                    .await
+            }
+            "set_posture_attribute" => match (p.attribute_key.as_deref(), p.attribute_value) {
+                (Some(key), Some(val)) if !key.is_empty() => {
+                    self.tailscale
+                        .api
+                        .set_device_posture_attribute(&p.device_id, key, val)
+                        .await
+                }
+                _ => Err(AppError::Validation(
+                    "attributeKey and attributeValue are required".to_string(),
+                )),
+            },
+            "delete_posture_attribute" => match p.attribute_key.as_deref() {
+                Some(key) if !key.is_empty() => {
+                    self.tailscale
+                        .api
+                        .delete_device_posture_attribute(&p.device_id, key)
+                        .await
+                }
+                _ => Err(AppError::Validation("attributeKey is required".to_string())),
+            },
+            other => Err(AppError::Validation(format!(
+                "Invalid device config operation '{other}'"
+            ))),
+        };
+        match result {
+            Ok(data) => {
+                let payload = if data.is_null() {
+                    json!({ "message": "Device configuration updated" })
+                } else {
+                    data
+                };
+                json_tool_result(&json!({ "data": payload }))
+            }
+            Err(e) => e.to_tool_result(),
+        }
+    }
+
+    // 22. manage_users
+    #[tool(
+        name = "manage_users",
+        description = "List, inspect, approve, suspend, restore, delete, or update roles for tailnet users.",
+        annotations(destructive_hint = true)
+    )]
+    async fn manage_users(&self, Parameters(p): Parameters<ManageUsersParams>) -> CallToolResult {
+        let required = if matches!(p.operation.as_str(), "list" | "get") {
+            ToolRisk::Read
+        } else {
+            ToolRisk::Admin
+        };
+        if let Err(e) = self.require(required) {
+            return e.to_tool_result();
+        }
+        let result = match p.operation.as_str() {
+            "list" => {
+                self.tailscale
+                    .api
+                    .list_users(p.user_type.as_deref(), p.role.as_deref())
+                    .await
+            }
+            "get" => match p.user_id.as_deref() {
+                Some(id) if !id.is_empty() => self.tailscale.api.get_user(id).await,
+                _ => Err(AppError::Validation("userId is required".to_string())),
+            },
+            "approve" => match p.user_id.as_deref() {
+                Some(id) if !id.is_empty() => self.tailscale.api.approve_user(id).await,
+                _ => Err(AppError::Validation("userId is required".to_string())),
+            },
+            "suspend" => match p.user_id.as_deref() {
+                Some(id) if !id.is_empty() => self.tailscale.api.suspend_user(id).await,
+                _ => Err(AppError::Validation("userId is required".to_string())),
+            },
+            "restore" => match p.user_id.as_deref() {
+                Some(id) if !id.is_empty() => self.tailscale.api.restore_user(id).await,
+                _ => Err(AppError::Validation("userId is required".to_string())),
+            },
+            "delete" => match p.user_id.as_deref() {
+                Some(id) if !id.is_empty() => self.tailscale.api.delete_user(id).await,
+                _ => Err(AppError::Validation("userId is required".to_string())),
+            },
+            "update_role" => match (p.user_id.as_deref(), p.role.as_deref()) {
+                (Some(id), Some(role)) if !id.is_empty() && !role.is_empty() => {
+                    self.tailscale.api.update_user_role(id, role).await
+                }
+                _ => Err(AppError::Validation(
+                    "userId and role are required".to_string(),
+                )),
+            },
+            other => Err(AppError::Validation(format!(
+                "Invalid user operation '{other}': expected list, get, approve, suspend, restore, delete, or update_role"
+            ))),
+        };
+        match result {
+            Ok(data) => {
+                let payload = if data.is_null() {
+                    json!({ "message": "User operation completed" })
+                } else {
+                    data
+                };
+                json_tool_result(&json!({ "data": payload }))
+            }
+            Err(e) => e.to_tool_result(),
+        }
+    }
+
+    // 23. manage_contacts
+    #[tool(
+        name = "manage_contacts",
+        description = "Read or update tailnet contact email addresses (account, support, security)."
+    )]
+    async fn manage_contacts(
+        &self,
+        Parameters(p): Parameters<ManageContactsParams>,
+    ) -> CallToolResult {
+        let required = if p.operation == "get" {
+            ToolRisk::Read
+        } else {
+            ToolRisk::Write
+        };
+        if let Err(e) = self.require(required) {
+            return e.to_tool_result();
+        }
+        let result = match p.operation.as_str() {
+            "get" => self.tailscale.api.get_contacts().await,
+            "update" => match (p.contact_type.as_deref(), p.email.as_deref()) {
+                (Some(ct), Some(email)) if !ct.is_empty() && !email.is_empty() => {
+                    self.tailscale.api.update_contact(ct, email).await
+                }
+                _ => Err(AppError::Validation(
+                    "contactType and email are required".to_string(),
+                )),
+            },
+            other => Err(AppError::Validation(format!(
+                "Invalid contacts operation '{other}': expected get or update"
+            ))),
+        };
+        match result {
+            Ok(data) => {
+                let payload = if data.is_null() {
+                    json!({ "message": "Contact updated" })
+                } else {
+                    data
+                };
+                json_tool_result(&json!({ "data": payload }))
+            }
+            Err(e) => e.to_tool_result(),
+        }
+    }
+
+    // 24. manage_tailnet_settings
+    #[tool(
+        name = "manage_tailnet_settings",
+        description = "Read or update full tailnet settings (device approval, key expiry, network flow logs, posture, etc.)."
+    )]
+    async fn manage_tailnet_settings(
+        &self,
+        Parameters(p): Parameters<ManageTailnetSettingsParams>,
+    ) -> CallToolResult {
+        let required = if p.operation == "get" {
+            ToolRisk::Read
+        } else {
+            ToolRisk::Admin
+        };
+        if let Err(e) = self.require(required) {
+            return e.to_tool_result();
+        }
+        let result = match p.operation.as_str() {
+            "get" => self.tailscale.api.get_tailnet_settings().await,
+            "update" => {
+                self.tailscale
+                    .api
+                    .set_tailnet_settings(p.settings.unwrap_or_else(|| json!({})))
+                    .await
+            }
+            other => Err(AppError::Validation(format!(
+                "Invalid tailnet settings operation '{other}': expected get or update"
+            ))),
+        };
+        match result {
+            Ok(data) => {
+                let payload = if data.is_null() {
+                    json!({ "message": "Tailnet settings updated" })
+                } else {
+                    data
+                };
+                json_tool_result(&json!({ "data": payload }))
+            }
+            Err(e) => e.to_tool_result(),
+        }
+    }
+
+    // 25. manage_logging
+    #[tool(
+        name = "manage_logging",
+        description = "Query tailnet configuration audit logs, network flow logs, or logstream status/configuration.",
+        annotations(read_only_hint = true)
+    )]
+    async fn manage_logging(
+        &self,
+        Parameters(p): Parameters<ManageLoggingParams>,
+    ) -> CallToolResult {
+        if let Err(e) = self.require(ToolRisk::Read) {
+            return e.to_tool_result();
+        }
+        let result = match p.operation.as_str() {
+            "audit_logs" => match (p.start.as_deref(), p.end.as_deref()) {
+                (Some(start), Some(end)) if !start.is_empty() && !end.is_empty() => {
+                    self.tailscale
+                        .api
+                        .get_audit_logs(
+                            start,
+                            end,
+                            p.actor.as_deref(),
+                            p.target.as_deref(),
+                            p.event.as_deref(),
+                            p.action.as_deref(),
+                        )
+                        .await
+                }
+                _ => Err(AppError::Validation(
+                    "start and end RFC3339 timestamps are required".to_string(),
+                )),
+            },
+            "network_logs" => match (p.start.as_deref(), p.end.as_deref()) {
+                (Some(start), Some(end)) if !start.is_empty() && !end.is_empty() => {
+                    self.tailscale.api.get_network_logs(start, end).await
+                }
+                _ => Err(AppError::Validation(
+                    "start and end RFC3339 timestamps are required".to_string(),
+                )),
+            },
+            "logstream_status" => {
+                let lt = p.log_type.as_deref().unwrap_or("configuration");
+                self.tailscale.api.get_logstream_status(lt).await
+            }
+            "logstream_config" => {
+                let lt = p.log_type.as_deref().unwrap_or("configuration");
+                self.tailscale.api.get_logstream_config(lt).await
+            }
+            other => Err(AppError::Validation(format!(
+                "Invalid logging operation '{other}': expected audit_logs, network_logs, logstream_status, or logstream_config"
+            ))),
+        };
+        match result {
+            Ok(data) => json_tool_result(&json!({ "data": data })),
+            Err(e) => e.to_tool_result(),
+        }
+    }
+
+    // 26. manage_posture
+    #[tool(
+        name = "manage_posture",
+        description = "List, create, update, or delete device posture provider integrations."
+    )]
+    async fn manage_posture(
+        &self,
+        Parameters(p): Parameters<ManagePostureParams>,
+    ) -> CallToolResult {
+        let required = if p.operation == "list" {
+            ToolRisk::Read
+        } else {
+            ToolRisk::Admin
+        };
+        if let Err(e) = self.require(required) {
+            return e.to_tool_result();
+        }
+        let result = match p.operation.as_str() {
+            "list" => self.tailscale.api.list_posture_integrations().await,
+            "create" => {
+                self.tailscale
+                    .api
+                    .create_posture_integration(p.config.unwrap_or_else(|| json!({})))
+                    .await
+            }
+            "update" => match p.integration_id.as_deref() {
+                Some(id) if !id.is_empty() => {
+                    self.tailscale
+                        .api
+                        .update_posture_integration(id, p.config.unwrap_or_else(|| json!({})))
+                        .await
+                }
+                _ => Err(AppError::Validation(
+                    "integrationId is required".to_string(),
+                )),
+            },
+            "delete" => match p.integration_id.as_deref() {
+                Some(id) if !id.is_empty() => {
+                    self.tailscale.api.delete_posture_integration(id).await
+                }
+                _ => Err(AppError::Validation(
+                    "integrationId is required".to_string(),
+                )),
+            },
+            other => Err(AppError::Validation(format!(
+                "Invalid posture operation '{other}': expected list, create, update, or delete"
+            ))),
+        };
+        match result {
+            Ok(data) => {
+                let payload = if data.is_null() {
+                    json!({ "message": "Posture integration operation completed" })
+                } else {
+                    data
+                };
+                json_tool_result(&json!({ "data": payload }))
+            }
+            Err(e) => e.to_tool_result(),
+        }
+    }
+
+    // 27. manage_invites
+    #[tool(
+        name = "manage_invites",
+        description = "List, create, or delete device sharing invites and user invites."
+    )]
+    async fn manage_invites(
+        &self,
+        Parameters(p): Parameters<ManageInvitesParams>,
+    ) -> CallToolResult {
+        let required = if matches!(p.operation.as_str(), "list_device" | "list_user") {
+            ToolRisk::Read
+        } else {
+            ToolRisk::Admin
+        };
+        if let Err(e) = self.require(required) {
+            return e.to_tool_result();
+        }
+        let result = match p.operation.as_str() {
+            "list_device" => match p.device_id.as_deref() {
+                Some(id) if !id.is_empty() => self.tailscale.api.list_device_invites(id).await,
+                _ => Err(AppError::Validation("deviceId is required".to_string())),
+            },
+            "create_device" => match p.device_id.as_deref() {
+                Some(id) if !id.is_empty() => {
+                    self.tailscale
+                        .api
+                        .create_device_invite(id, p.config.unwrap_or_else(|| json!({})))
+                        .await
+                }
+                _ => Err(AppError::Validation("deviceId is required".to_string())),
+            },
+            "delete_device" => match p.invite_id.as_deref() {
+                Some(id) if !id.is_empty() => self.tailscale.api.delete_device_invite(id).await,
+                _ => Err(AppError::Validation("inviteId is required".to_string())),
+            },
+            "list_user" => self.tailscale.api.list_user_invites().await,
+            "create_user" => {
+                self.tailscale
+                    .api
+                    .create_user_invite(p.config.unwrap_or_else(|| json!({})))
+                    .await
+            }
+            "delete_user" => match p.invite_id.as_deref() {
+                Some(id) if !id.is_empty() => self.tailscale.api.delete_user_invite(id).await,
+                _ => Err(AppError::Validation("inviteId is required".to_string())),
+            },
+            other => Err(AppError::Validation(format!(
+                "Invalid invite operation '{other}'"
+            ))),
+        };
+        match result {
+            Ok(data) => {
+                let payload = if data.is_null() {
+                    json!({ "message": "Invite operation completed" })
+                } else {
+                    data
+                };
+                json_tool_result(&json!({ "data": payload }))
+            }
+            Err(e) => e.to_tool_result(),
+        }
+    }
+
+    // 28. manage_services
+    #[tool(
+        name = "manage_services",
+        description = "List, inspect, create/update, delete, or approve devices for Tailscale Services (VIPServices)."
+    )]
+    async fn manage_services(
+        &self,
+        Parameters(p): Parameters<ManageServicesParams>,
+    ) -> CallToolResult {
+        let required = if matches!(p.operation.as_str(), "list" | "get" | "list_devices") {
+            ToolRisk::Read
+        } else {
+            ToolRisk::Admin
+        };
+        if let Err(e) = self.require(required) {
+            return e.to_tool_result();
+        }
+        let result = match p.operation.as_str() {
+            "list" => self.tailscale.api.list_services().await,
+            "get" => match p.service_name.as_deref() {
+                Some(name) if !name.is_empty() => self.tailscale.api.get_service(name).await,
+                _ => Err(AppError::Validation("serviceName is required".to_string())),
+            },
+            "set" => match p.service_name.as_deref() {
+                Some(name) if !name.is_empty() => {
+                    self.tailscale
+                        .api
+                        .set_service(name, p.config.unwrap_or_else(|| json!({})))
+                        .await
+                }
+                _ => Err(AppError::Validation("serviceName is required".to_string())),
+            },
+            "delete" => match p.service_name.as_deref() {
+                Some(name) if !name.is_empty() => self.tailscale.api.delete_service(name).await,
+                _ => Err(AppError::Validation("serviceName is required".to_string())),
+            },
+            "list_devices" => match p.service_name.as_deref() {
+                Some(name) if !name.is_empty() => {
+                    self.tailscale.api.list_service_devices(name).await
+                }
+                _ => Err(AppError::Validation("serviceName is required".to_string())),
+            },
+            "approve_device" => match (p.service_name.as_deref(), p.device_id.as_deref()) {
+                (Some(name), Some(dev)) if !name.is_empty() && !dev.is_empty() => {
+                    self.tailscale
+                        .api
+                        .approve_service_device(name, dev, p.approved.unwrap_or(true))
+                        .await
+                }
+                _ => Err(AppError::Validation(
+                    "serviceName and deviceId are required".to_string(),
+                )),
+            },
+            other => Err(AppError::Validation(format!(
+                "Invalid service operation '{other}'"
+            ))),
+        };
+        match result {
+            Ok(data) => {
+                let payload = if data.is_null() {
+                    json!({ "message": "Service operation completed" })
+                } else {
+                    data
+                };
+                json_tool_result(&json!({ "data": payload }))
+            }
+            Err(e) => e.to_tool_result(),
+        }
     }
 }
 
