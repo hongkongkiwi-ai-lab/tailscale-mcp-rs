@@ -85,8 +85,8 @@ fn config_allows_localhost_http_api_url() {
 fn config_http_requires_32_char_bearer_token() {
     let mut args = default_args();
     args.http = true;
-    let err = AppConfig::from_pairs(&kv(&[("TAILSCALE_API_KEY", "tskey-api-test")]), &args)
-        .unwrap_err();
+    let err =
+        AppConfig::from_pairs(&kv(&[("TAILSCALE_API_KEY", "tskey-api-test")]), &args).unwrap_err();
     assert!(err.to_string().contains("MCP_HTTP_BEARER_TOKEN"));
 
     let err_short = AppConfig::from_pairs(

@@ -41,11 +41,7 @@ pub fn normalize_host_header(host_header: &str) -> String {
             return addr.to_ascii_lowercase();
         }
     }
-    trimmed
-        .split(':')
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase()
+    trimmed.split(':').next().unwrap_or("").to_ascii_lowercase()
 }
 
 /// Normalize an entry in `MCP_ALLOWED_HOSTS` (accepts `[::1]`, `::1`, `example.com:8080`, etc.).
@@ -59,11 +55,7 @@ pub fn normalize_allowed_host(allowed: &str) -> String {
     if trimmed.parse::<IpAddr>().is_ok() {
         return trimmed.to_ascii_lowercase();
     }
-    trimmed
-        .split(':')
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase()
+    trimmed.split(':').next().unwrap_or("").to_ascii_lowercase()
 }
 
 /// Check if an incoming `Host` header is permitted (DNS rebinding protection).
@@ -75,11 +67,7 @@ pub fn is_allowed_host(host_header: Option<&str>, extra_hosts: &[String]) -> boo
     if host.is_empty() {
         return false;
     }
-    if host == "localhost"
-        || host == "127.0.0.1"
-        || host == "::1"
-        || host.ends_with(".localhost")
-    {
+    if host == "localhost" || host == "127.0.0.1" || host == "::1" || host.ends_with(".localhost") {
         return true;
     }
     extra_hosts

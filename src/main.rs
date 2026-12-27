@@ -21,8 +21,7 @@ async fn main() {
     };
 
     // Always log to stderr so stdout remains clean for stdio JSON-RPC frames.
-    let filter =
-        EnvFilter::try_new(&config.log_level).unwrap_or_else(|_| EnvFilter::new("info"));
+    let filter = EnvFilter::try_new(&config.log_level).unwrap_or_else(|_| EnvFilter::new("info"));
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(std::io::stderr)

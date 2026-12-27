@@ -48,16 +48,14 @@ impl OAuthTokenProvider {
             return Ok(cached.access_token.clone());
         }
 
-        let client_id = self
-            .config
-            .oauth_client_id
-            .as_deref()
-            .ok_or_else(|| AppError::OAuth("OAuth credentials are not configured".to_string()))?;
-        let client_secret = self
-            .config
-            .oauth_client_secret
-            .as_deref()
-            .ok_or_else(|| AppError::OAuth("OAuth credentials are not configured".to_string()))?;
+        let client_id =
+            self.config.oauth_client_id.as_deref().ok_or_else(|| {
+                AppError::OAuth("OAuth credentials are not configured".to_string())
+            })?;
+        let client_secret =
+            self.config.oauth_client_secret.as_deref().ok_or_else(|| {
+                AppError::OAuth("OAuth credentials are not configured".to_string())
+            })?;
 
         let url = format!("{}/api/v2/oauth/token", self.config.api_base_url);
         let resp = self

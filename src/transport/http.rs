@@ -18,10 +18,9 @@ use crate::security::auth::{HttpAuthState, http_auth_middleware};
 use crate::security::rate_limit::{RateLimiter, rate_limit_middleware};
 
 pub fn build_http_router(config: Arc<AppConfig>) -> Result<Router, AppError> {
-    let bearer_token = config
-        .http_bearer_token
-        .clone()
-        .ok_or_else(|| AppError::Config("HTTP transport requires MCP_HTTP_BEARER_TOKEN".to_string()))?;
+    let bearer_token = config.http_bearer_token.clone().ok_or_else(|| {
+        AppError::Config("HTTP transport requires MCP_HTTP_BEARER_TOKEN".to_string())
+    })?;
 
     let auth_state = Arc::new(HttpAuthState {
         bearer_token,

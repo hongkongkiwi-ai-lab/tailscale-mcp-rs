@@ -857,7 +857,9 @@ impl ServerHandler for TailscaleMcpServer {
             ]),
         );
 
-        Ok(ListPromptsResult::with_all_items(vec![diagnose, review_acl]))
+        Ok(ListPromptsResult::with_all_items(vec![
+            diagnose, review_acl,
+        ]))
     }
 
     async fn get_prompt(
@@ -882,12 +884,13 @@ impl ServerHandler for TailscaleMcpServer {
                      Target device: {dst}\n\n\
                      Check tailscale://tailnet/summary, list_devices, get_network_status, and DNS settings before proposing any mutations."
                 );
-                Ok(GetPromptResult::new(vec![PromptMessage::new_text(
-                    Role::User,
-                    msg,
-                )])
-                .with_description("Guide a safe read-only investigation of tailnet connectivity.")
-                .into())
+                Ok(
+                    GetPromptResult::new(vec![PromptMessage::new_text(Role::User, msg)])
+                        .with_description(
+                            "Guide a safe read-only investigation of tailnet connectivity.",
+                        )
+                        .into(),
+                )
             }
             "review_acl_change" => {
                 let proposed = get_arg("proposedPolicy").ok_or_else(|| {
@@ -899,12 +902,13 @@ impl ServerHandler for TailscaleMcpServer {
                      Goal: {goal}\n\n\
                      {proposed}"
                 );
-                Ok(GetPromptResult::new(vec![PromptMessage::new_text(
-                    Role::User,
-                    msg,
-                )])
-                .with_description("Review a proposed ACL or policy change for least privilege risks.")
-                .into())
+                Ok(
+                    GetPromptResult::new(vec![PromptMessage::new_text(Role::User, msg)])
+                        .with_description(
+                            "Review a proposed ACL or policy change for least privilege risks.",
+                        )
+                        .into(),
+                )
             }
             other => Err(McpError::invalid_params(
                 format!("Unknown prompt: {other}"),
