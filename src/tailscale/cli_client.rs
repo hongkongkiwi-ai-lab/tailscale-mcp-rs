@@ -1,4 +1,5 @@
 use std::process::Stdio;
+use std::time::Duration;
 
 use serde_json::Value;
 use tokio::process::Command;
@@ -6,7 +7,11 @@ use tracing::debug;
 
 use crate::error::AppError;
 use crate::security::redaction::redact;
-use crate::tailscale::validation::{validate_routes, validate_string_input, validate_target};
+use crate::tailscale::validation::{
+    validate_login_server, validate_routes, validate_string_input, validate_target,
+};
+
+const DEFAULT_CLI_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Default, Clone)]
 pub struct ConnectOptions {
@@ -21,11 +26,20 @@ pub struct ConnectOptions {
 #[derive(Clone)]
 pub struct TailscaleCliClient {
     cli_path: String,
+    timeout: Duration,
 }
 
 impl TailscaleCliClient {
     pub fn new(cli_path: String) -> Self {
-        Self { cli_path }
+        Self {
+            cli_path,
+            timeout: DEFAULT_CLI_TIMEOUT,
+        }
+    }
+
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
     }
 
     pub async fn is_available(&self) -> bool {
@@ -53,7 +67,7 @@ impl TailscaleCliClient {
         let mut args = vec!["up".to_string()];
 
         if let Some(ref server) = opts.login_server {
-            validate_string_input(server, "loginServer")?;
+            validate_login_server(server)?;
             args.push(format!("--login-server={server}"));
         }
         if opts.accept_routes {
@@ -110,13 +124,21 @@ impl TailscaleCliClient {
         let redacted_cmd = redact(&format!("{} {}", self.cli_path, args.join(" ")));
         debug!(command = %redacted_cmd, "Executing Tailscale CLI");
 
-        let output = Command::new(&self.cli_path)
-            .args(args)
+        let mut cmd = Command::new(&self.cli_path);
+        cmd.args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .output()
+            .kill_on_drop(true);
+
+        let output = tokio::time::timeout(self.timeout, cmd.output())
             .await
+            .map_err(|_| {
+                AppError::Cli(format!(
+                    "Tailscale CLI command timed out after {}s",
+                    self.timeout.as_secs()
+                ))
+            })?
             .map_err(|e| {
                 AppError::Cli(redact(&format!("Failed to execute {}: {e}", self.cli_path)))
             })?;

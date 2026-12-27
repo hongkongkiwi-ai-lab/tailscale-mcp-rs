@@ -38,6 +38,10 @@ impl TailscaleMcpServer {
         }
     }
 
+    pub fn list_tool_definitions(&self) -> Vec<rmcp::model::Tool> {
+        self.tool_router.list_all()
+    }
+
     fn require(&self, risk: ToolRisk) -> Result<(), AppError> {
         require_risk(&self.config, risk)
     }
@@ -49,7 +53,12 @@ impl TailscaleMcpServer {
     #[tool(
         name = "list_devices",
         description = "List devices in the configured Tailscale tailnet.",
-        annotations(read_only_hint = true)
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
     )]
     async fn list_devices(&self, Parameters(p): Parameters<ListDevicesParams>) -> CallToolResult {
         if let Err(e) = self.require(ToolRisk::Read) {
@@ -77,7 +86,12 @@ impl TailscaleMcpServer {
     #[tool(
         name = "device_action",
         description = "Authorize, deauthorize, delete, or expire a device key.",
-        annotations(destructive_hint = true)
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
     )]
     async fn device_action(&self, Parameters(p): Parameters<DeviceActionParams>) -> CallToolResult {
         let required = if p.action == "delete" || p.action == "deauthorize" {
@@ -101,7 +115,12 @@ impl TailscaleMcpServer {
     #[tool(
         name = "manage_routes",
         description = "Enable or disable advertised routes for a device.",
-        annotations(destructive_hint = false)
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
     )]
     async fn manage_routes(&self, Parameters(p): Parameters<ManageRoutesParams>) -> CallToolResult {
         if let Err(e) = self.require(ToolRisk::Write) {
@@ -134,7 +153,12 @@ impl TailscaleMcpServer {
     #[tool(
         name = "get_network_status",
         description = "Get current Tailscale network status.",
-        annotations(read_only_hint = true)
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
     )]
     async fn get_network_status(
         &self,
@@ -152,7 +176,13 @@ impl TailscaleMcpServer {
     // 5. connect_network
     #[tool(
         name = "connect_network",
-        description = "Connect this host to Tailscale with optional CLI flags."
+        description = "Connect this host to Tailscale with optional CLI flags.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
     )]
     async fn connect_network(
         &self,
@@ -179,7 +209,12 @@ impl TailscaleMcpServer {
     #[tool(
         name = "disconnect_network",
         description = "Disconnect this host from Tailscale.",
-        annotations(destructive_hint = true)
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn disconnect_network(&self) -> CallToolResult {
         if let Err(e) = self.require(ToolRisk::Admin) {
@@ -195,7 +230,12 @@ impl TailscaleMcpServer {
     #[tool(
         name = "ping_peer",
         description = "Ping a Tailscale peer through the local Tailscale CLI.",
-        annotations(read_only_hint = true)
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
     )]
     async fn ping_peer(&self, Parameters(p): Parameters<PingPeerParams>) -> CallToolResult {
         if let Err(e) = self.require(ToolRisk::Read) {
@@ -215,7 +255,12 @@ impl TailscaleMcpServer {
     #[tool(
         name = "get_version",
         description = "Get local Tailscale CLI version information.",
-        annotations(read_only_hint = true)
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn get_version(&self) -> CallToolResult {
         if let Err(e) = self.require(ToolRisk::Read) {
@@ -232,13 +277,19 @@ impl TailscaleMcpServer {
     // 9. manage_acl
     #[tool(
         name = "manage_acl",
-        description = "Read, validate, preview, or update the tailnet ACL policy."
+        description = "Read, validate, preview, or update the tailnet ACL policy.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
     )]
     async fn manage_acl(&self, Parameters(p): Parameters<ManageAclParams>) -> CallToolResult {
         let required = if matches!(p.operation.as_str(), "get" | "validate" | "preview") {
             ToolRisk::Read
         } else {
-            ToolRisk::Write
+            ToolRisk::Admin
         };
         if let Err(e) = self.require(required) {
             return e.to_tool_result();
@@ -281,14 +332,20 @@ impl TailscaleMcpServer {
     // 10. manage_dns
     #[tool(
         name = "manage_dns",
-        description = "Read or update Tailscale DNS settings (nameservers, MagicDNS, search paths, split DNS, and full DNS config)."
+        description = "Read or update Tailscale DNS settings (nameservers, MagicDNS, search paths, split DNS, and full DNS config).",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
     )]
     async fn manage_dns(&self, Parameters(p): Parameters<ManageDnsParams>) -> CallToolResult {
         let is_read = p.operation.starts_with("get_");
         let required = if is_read {
             ToolRisk::Read
         } else {
-            ToolRisk::Write
+            ToolRisk::Admin
         };
         if let Err(e) = self.require(required) {
             return e.to_tool_result();
@@ -352,7 +409,12 @@ impl TailscaleMcpServer {
     #[tool(
         name = "manage_keys",
         description = "List, get, create, or delete Tailscale auth keys.",
-        annotations(destructive_hint = true)
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
     )]
     async fn manage_keys(&self, Parameters(p): Parameters<ManageKeysParams>) -> CallToolResult {
         let required = if matches!(p.operation.as_str(), "list" | "get") {
@@ -401,7 +463,13 @@ impl TailscaleMcpServer {
     // 12. manage_policy_file
     #[tool(
         name = "manage_policy_file",
-        description = "Read or update the tailnet policy file."
+        description = "Read or update the tailnet policy file.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
     )]
     async fn manage_policy_file(
         &self,
@@ -410,7 +478,7 @@ impl TailscaleMcpServer {
         let required = if p.operation == "get" {
             ToolRisk::Read
         } else {
-            ToolRisk::Write
+            ToolRisk::Admin
         };
         if let Err(e) = self.require(required) {
             return e.to_tool_result();
@@ -446,7 +514,13 @@ impl TailscaleMcpServer {
     // 13. manage_network_lock
     #[tool(
         name = "manage_network_lock",
-        description = "Network lock status and mutation operations."
+        description = "Network lock status and mutation operations.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
     )]
     async fn manage_network_lock(
         &self,
@@ -471,7 +545,12 @@ impl TailscaleMcpServer {
     #[tool(
         name = "get_tailnet_info",
         description = "Get detailed information about the configured tailnet.",
-        annotations(read_only_hint = true)
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
     )]
     async fn get_tailnet_info(
         &self,
@@ -487,7 +566,13 @@ impl TailscaleMcpServer {
     // 15. manage_file_sharing
     #[tool(
         name = "manage_file_sharing",
-        description = "Read or update tailnet file sharing settings."
+        description = "Read or update tailnet file sharing settings.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
     )]
     async fn manage_file_sharing(
         &self,
@@ -535,7 +620,13 @@ impl TailscaleMcpServer {
     // 16. manage_exit_nodes
     #[tool(
         name = "manage_exit_nodes",
-        description = "List exit nodes, set local exit node, or advertise routes."
+        description = "List exit nodes, set local exit node, or advertise routes.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
     )]
     async fn manage_exit_nodes(
         &self,
@@ -613,7 +704,13 @@ impl TailscaleMcpServer {
     // 17. manage_webhooks
     #[tool(
         name = "manage_webhooks",
-        description = "List, get, create, update, test, rotate secret, or delete Tailscale webhooks."
+        description = "List, get, create, update, test, rotate secret, or delete Tailscale webhooks.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
     )]
     async fn manage_webhooks(
         &self,
@@ -682,7 +779,13 @@ impl TailscaleMcpServer {
     // 18. manage_device_tags
     #[tool(
         name = "manage_device_tags",
-        description = "Read or update tags for a device."
+        description = "Read or update tags for a device.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
     )]
     async fn manage_device_tags(
         &self,
@@ -744,7 +847,12 @@ impl TailscaleMcpServer {
     #[tool(
         name = "get_version_info",
         description = "Compatibility alias for server version details.",
-        annotations(read_only_hint = true)
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn get_version_info(&self) -> CallToolResult {
         if let Err(e) = self.require(ToolRisk::Read) {
@@ -758,7 +866,12 @@ impl TailscaleMcpServer {
     #[tool(
         name = "get_device",
         description = "Get full details for a specific Tailscale device by ID.",
-        annotations(read_only_hint = true)
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
     )]
     async fn get_device(&self, Parameters(p): Parameters<GetDeviceParams>) -> CallToolResult {
         if let Err(e) = self.require(ToolRisk::Read) {
@@ -776,7 +889,13 @@ impl TailscaleMcpServer {
     // 21. manage_device_config
     #[tool(
         name = "manage_device_config",
-        description = "Rename a device, set its IPv4 address, toggle key expiry, or manage custom device posture attributes."
+        description = "Rename a device, set its IPv4 address, toggle key expiry, or manage custom device posture attributes.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
     )]
     async fn manage_device_config(
         &self,
@@ -864,7 +983,12 @@ impl TailscaleMcpServer {
     #[tool(
         name = "manage_users",
         description = "List, inspect, approve, suspend, restore, delete, or update roles for tailnet users.",
-        annotations(destructive_hint = true)
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
     )]
     async fn manage_users(&self, Parameters(p): Parameters<ManageUsersParams>) -> CallToolResult {
         let required = if matches!(p.operation.as_str(), "list" | "get") {
@@ -930,7 +1054,13 @@ impl TailscaleMcpServer {
     // 23. manage_contacts
     #[tool(
         name = "manage_contacts",
-        description = "Read or update tailnet contact email addresses (account, support, security)."
+        description = "Read or update tailnet contact email addresses (account, support, security).",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
     )]
     async fn manage_contacts(
         &self,
@@ -974,7 +1104,13 @@ impl TailscaleMcpServer {
     // 24. manage_tailnet_settings
     #[tool(
         name = "manage_tailnet_settings",
-        description = "Read or update full tailnet settings (device approval, key expiry, network flow logs, posture, etc.)."
+        description = "Read or update full tailnet settings (device approval, key expiry, network flow logs, posture, etc.).",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
     )]
     async fn manage_tailnet_settings(
         &self,
@@ -1017,7 +1153,12 @@ impl TailscaleMcpServer {
     #[tool(
         name = "manage_logging",
         description = "Query tailnet configuration audit logs, network flow logs, or logstream status/configuration.",
-        annotations(read_only_hint = true)
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
     )]
     async fn manage_logging(
         &self,
@@ -1074,7 +1215,13 @@ impl TailscaleMcpServer {
     // 26. manage_posture
     #[tool(
         name = "manage_posture",
-        description = "List, create, update, or delete device posture provider integrations."
+        description = "List, create, update, or delete device posture provider integrations.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
     )]
     async fn manage_posture(
         &self,
@@ -1135,7 +1282,13 @@ impl TailscaleMcpServer {
     // 27. manage_invites
     #[tool(
         name = "manage_invites",
-        description = "List, create, or delete device sharing invites and user invites."
+        description = "List, create, or delete device sharing invites and user invites.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
     )]
     async fn manage_invites(
         &self,
@@ -1198,7 +1351,13 @@ impl TailscaleMcpServer {
     // 28. manage_services
     #[tool(
         name = "manage_services",
-        description = "List, inspect, create/update, delete, or approve devices for Tailscale Services (VIPServices)."
+        description = "List, inspect, create/update, delete, or approve devices for Tailscale Services (VIPServices).",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
     )]
     async fn manage_services(
         &self,
@@ -1485,5 +1644,73 @@ impl ServerHandler for TailscaleMcpServer {
                 None,
             )),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::CliArgs;
+
+    fn test_server_with_risk(risk: &str) -> TailscaleMcpServer {
+        let args = CliArgs {
+            stdio: false,
+            http: false,
+            host: None,
+            port: None,
+            proxy: None,
+            no_proxy: None,
+            command: None,
+        };
+        let pairs = vec![
+            (
+                "TAILSCALE_API_KEY".to_string(),
+                "tskey-api-test".to_string(),
+            ),
+            ("TAILSCALE_ALLOWED_TOOL_RISK".to_string(), risk.to_string()),
+        ];
+        let cfg = Arc::new(AppConfig::from_pairs(&pairs, &args).unwrap());
+        TailscaleMcpServer::new(cfg)
+    }
+
+    #[tokio::test]
+    async fn acl_dns_policy_mutations_require_admin_risk() {
+        let server = test_server_with_risk("write");
+
+        let acl_res = server
+            .manage_acl(Parameters(ManageAclParams {
+                operation: "update".to_string(),
+                acl_config: Some(json!({})),
+                preview_type: None,
+                preview_for: None,
+            }))
+            .await;
+        assert_eq!(acl_res.is_error, Some(true));
+        let acl_text = format!("{:?}", acl_res.content);
+        assert!(acl_text.contains("admin"));
+
+        let dns_res = server
+            .manage_dns(Parameters(ManageDnsParams {
+                operation: "set_nameservers".to_string(),
+                nameservers: Some(vec!["1.1.1.1".to_string()]),
+                magic_dns: None,
+                search_paths: None,
+                split_dns: None,
+                config: None,
+            }))
+            .await;
+        assert_eq!(dns_res.is_error, Some(true));
+        let dns_text = format!("{:?}", dns_res.content);
+        assert!(dns_text.contains("admin"));
+
+        let policy_res = server
+            .manage_policy_file(Parameters(ManagePolicyFileParams {
+                operation: "update".to_string(),
+                policy: Some("{}".to_string()),
+            }))
+            .await;
+        assert_eq!(policy_res.is_error, Some(true));
+        let policy_text = format!("{:?}", policy_res.content);
+        assert!(policy_text.contains("admin"));
     }
 }

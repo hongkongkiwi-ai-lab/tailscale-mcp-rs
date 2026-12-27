@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use reqwest::Method;
@@ -7,6 +8,7 @@ use tracing::error;
 
 use crate::config::AppConfig;
 use crate::error::AppError;
+use crate::proxy::apply_proxy_to_client_builder;
 use crate::tailscale::oauth::OAuthTokenProvider;
 
 /// RFC 3986 unreserved characters (`-`, `_`, `.`, `~`) remain unencoded, matching JS `encodeURIComponent`.
@@ -29,10 +31,14 @@ pub struct TailscaleApiClient {
 
 impl TailscaleApiClient {
     pub fn new(config: Arc<AppConfig>) -> Self {
-        let http = reqwest::Client::builder()
+        let builder = reqwest::Client::builder()
             .user_agent(concat!("tailscale-mcp-rust/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .expect("reqwest client");
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(30))
+            .redirect(reqwest::redirect::Policy::none());
+        let builder = apply_proxy_to_client_builder(builder, &config.proxy)
+            .expect("validated proxy configuration");
+        let http = builder.build().expect("reqwest client");
         let oauth = OAuthTokenProvider::new(Arc::clone(&config), http.clone());
         Self {
             config,

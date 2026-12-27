@@ -4,6 +4,7 @@ use clap::Parser;
 use url::Url;
 
 use crate::error::AppError;
+use crate::proxy::ProxyConfig;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransportMode {
@@ -62,6 +63,14 @@ pub struct CliArgs {
     #[arg(long)]
     pub port: Option<u16>,
 
+    /// Outbound proxy URL (overrides MCP_PROXY, HTTPS_PROXY, HTTP_PROXY, ALL_PROXY, SOCKS_PROXY)
+    #[arg(long, global = true)]
+    pub proxy: Option<String>,
+
+    /// Comma-separated proxy bypass list (overrides NO_PROXY)
+    #[arg(long = "no-proxy", global = true)]
+    pub no_proxy: Option<String>,
+
     /// Optional CLI subcommand (omit to run MCP server)
     #[command(subcommand)]
     pub command: Option<crate::cli::Command>,
@@ -82,6 +91,7 @@ pub struct AppConfig {
     pub cli_path: String,
     pub allowed_tool_risk: ToolRisk,
     pub log_level: String,
+    pub proxy: ProxyConfig,
 }
 
 impl AppConfig {
@@ -198,6 +208,9 @@ impl AppConfig {
             None => ToolRisk::Read,
         };
         let log_level = get("LOG_LEVEL").unwrap_or_else(|| "info".to_string());
+        let proxy =
+            ProxyConfig::from_pairs_and_cli(pairs, args.proxy.as_deref(), args.no_proxy.as_deref());
+        proxy.validate()?;
 
         Ok(Self {
             transport,
@@ -213,6 +226,7 @@ impl AppConfig {
             cli_path,
             allowed_tool_risk,
             log_level,
+            proxy,
         })
     }
 
