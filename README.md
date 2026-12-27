@@ -1,6 +1,12 @@
-# tailscale-mcp-rust
+![Networking / MCP · Tailnet tools](.github/readme.svg)
 
-Pure-Rust **Model Context Protocol (MCP) server** (stdio & Streamable HTTP) **and standalone CLI** for Tailscale — full Tailscale API v2 + local CLI integration.
+# Tailscale MCP
+
+**Inspect devices and routes, review access policies and manage a tailnet from an MCP client or your terminal.**
+
+[Configuration](#configuration) · [MCP setup](#mcp-server-mode-stdio--streamable-http) · [Standalone CLI](#standalone-cli-mode) · [Environment template](.env.example)
+
+Use `tailscale-mcp-rust` as a JSON CLI, a local stdio server or a Streamable HTTP endpoint. Start with the default `read` policy to inspect the tailnet before enabling changes.
 
 ## Features
 
