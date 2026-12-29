@@ -12,6 +12,7 @@ use tailscale_mcp_rust::transport::{http, stdio};
 async fn main() {
     let _ = dotenvy::dotenv();
     let mut args = CliArgs::parse();
+    tailscale_mcp_rust::proxy::set_cli_overrides(args.proxy.clone(), args.no_proxy.clone());
 
     // If `serve` subcommand was used, fold its flags into the top-level CliArgs
     let subcommand = match args.command.take() {
