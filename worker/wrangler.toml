@@ -1,0 +1,12 @@
+name = "tailscale-mcp-rs"
+main = "src/index.js"
+compatibility_date = "2025-03-01"
+
+[vars]
+TAILSCALE_TAILNET = "-"
+TAILSCALE_API_BASE_URL = "https://api.tailscale.com"
+TAILSCALE_ALLOWED_TOOL_RISK = "read"
+
+# Set secrets via `wrangler secret put`:
+# - TAILSCALE_API_KEY (or TAILSCALE_OAUTH_CLIENT_ID + TAILSCALE_OAUTH_CLIENT_SECRET)
+# - MCP_TOKEN (optional Bearer token protecting POST /mcp)
